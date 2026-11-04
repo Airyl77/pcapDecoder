@@ -1,0 +1,201 @@
+"""Command line entry point."""
+
+from __future__ import annotations
+
+import argparse
+import sys
+from pathlib import Path
+
+from .decode import decode_pcap
+from .dictionary import Dictionary
+from .pcap.extract import DEFAULT_PORTS
+
+
+def _print_report(r: dict) -> None:
+    print(f"{r['input']}: {r['messages']} messages, {r['pairs']} request/answer pairs")
+    for name, count in r["by_command"].items():
+        print(f"  {count:6d}  {name}")
+    print(f"  unanswered requests: {r['unanswered_requests']}, "
+          f"unmatched answers: {r['unmatched_answers']}")
+    print(f"  byte round-trip failures: {len(r['roundtrip_failures'])}")
+    if r["findings_by_kind"]:
+        print("  findings: " + ", ".join(f"{k}={v}" for k, v in r["findings_by_kind"].items()))
+    t = r["transport"]
+    print(f"  packets={t['packets']} ip_fragments_skipped={t['ip_fragments_skipped']} "
+          f"truncated={t['truncated_packets']}")
+    print(f"  tcp: segments={t['tcp_segments']} duplicates={t['tcp_duplicates']} "
+          f"salvaged={t['tcp_salvaged']} incomplete={t['tcp_incomplete_messages']} "
+          f"unused_bytes={t['tcp_bytes_unused']} "
+          f"non_diameter_flows={t['tcp_non_diameter_flows']}")
+    print(f"  sctp: chunks={t['sctp_data_chunks']} duplicates={t['sctp_duplicates']} "
+          f"other_ppid={t['sctp_other_ppid']} invalid={t['sctp_invalid']} "
+          f"incomplete={t['sctp_incomplete']}")
+
+
+def _cmd_decode(args: argparse.Namespace) -> int:
+    dictionary = Dictionary.load(args.dictionary)
+    if dictionary.missing_files:
+        print(f"warning: dictionary files missing: {dictionary.missing_files}", file=sys.stderr)
+    ports = set(DEFAULT_PORTS) | set(args.port or ())
+    for pcap in args.pcap:
+        outdir = Path(args.output) / Path(pcap).stem
+        report = decode_pcap(pcap, outdir, dictionary, ports, split=args.split)
+        _print_report(report)
+        print(f"  written to {outdir}")
+    return 0
+
+
+def _cmd_replay(args: argparse.Namespace) -> int:
+    from .client import load_config, replay, select_sessions
+
+    host, port = (args.target.rsplit(":", 1) + [None])[:2] if args.target else (None, None)
+    pacing = "asap" if args.asap else "rate" if args.rate else None
+    msisdn_map = dict(m.split("=", 1) for m in args.msisdn) if args.msisdn else None
+    cfg = load_config(
+        args.config,
+        target_host=host,
+        target_port=int(port) if port else None,
+        inputs=args.input or None,
+        pacing=pacing,
+        speed=args.speed,
+        rate=args.rate,
+        limit_sessions=args.limit_sessions,
+        limit_requests=args.limit_requests,
+        timeout=args.timeout,
+        max_sessions=args.max_sessions,
+        msisdn_map=msisdn_map,
+    )
+    if not cfg.inputs:
+        print("error: no input given (config 'inputs' or --input)", file=sys.stderr)
+        return 2
+    dictionary = Dictionary.load(args.dictionary)
+    sessions, stats = select_sessions(cfg)
+    first = min((s.requests[0]["meta"]["ts"] for s in sessions), default=0)
+    last = max((s.requests[-1]["meta"]["ts"] for s in sessions), default=0)
+    print(f"selected {stats['requests']} requests in {stats['sessions']} sessions "
+          f"(dropped {stats['copies_dropped']} capture copies, "
+          f"{stats['sessions_without_initial']} sessions without INITIAL); "
+          f"original span {last - first:.0f}s, pacing={cfg.pacing}")
+    from .client.replay import identity_for
+
+    hosts = sorted({identity_for(s, cfg).origin_host for s in sessions})
+    src = f"source port {cfg.local_port}" if cfg.local_port else "any source port"
+    print(f"will connect to {cfg.target_host}:{cfg.target_port} from {src} as: "
+          f"{', '.join(hosts)}; Destination-Host mode: {cfg.destination_host}")
+    if args.dry_run:
+        return 0
+
+    import asyncio
+
+    summary = asyncio.run(replay(sessions, cfg, dictionary, args.output))
+    lat = summary["latency_ms"]
+    print(f"sent {summary['requests'] - summary['skipped']}/{summary['requests']} requests in "
+          f"{summary['duration_s']}s: {summary['succeeded']} ok, {summary['failed']} failed "
+          f"({summary['timeouts']} timeouts, {summary['connection_errors']} connection errors, "
+          f"{summary['skipped']} skipped after a failure in their session)")
+    print(f"result codes: {summary['by_result_code']}")
+    print(f"latency ms: p50={lat['p50']} p95={lat['p95']} p99={lat['p99']} max={lat['max']}")
+    print(f"written to {args.output}")
+    return 1 if summary["failed"] else 0
+
+
+def _cmd_probe(args: argparse.Namespace) -> int:
+    """Handshake only: CER/CEA, one DWR/DWA, DPR/DPA. Sends no application traffic."""
+    import asyncio
+
+    from .client import load_config
+    from .messages import avp, build, result_code, value
+    from .peer import Identity, connect
+
+    host, port = (args.target.rsplit(":", 1) + [None])[:2] if args.target else (None, None)
+    cfg = load_config(args.config, target_host=host, target_port=int(port) if port else None)
+    origin = args.origin_host or cfg.origin_host
+    if origin == "keep":
+        print("error: give --origin-host (config origin_host is 'keep')", file=sys.stderr)
+        return 2
+    realm = args.origin_realm or cfg.origin_realm or origin.split(".", 1)[1]
+    identity = Identity(origin, realm, cfg.host_ip, product_name=cfg.product_name)
+    dictionary = Dictionary.load(args.dictionary)
+
+    async def probe() -> int:
+        src = f"{cfg.local_host or '*'}:{cfg.local_port or 'any'}"
+        print(f"connecting {src} -> {cfg.target_host}:{cfg.target_port} as {origin} ({realm})")
+        try:
+            peer = await connect(cfg.target_host, cfg.target_port, dictionary, identity,
+                                 timeout=cfg.timeout, local_host=cfg.local_host,
+                                 local_port=cfg.local_port)
+        except Exception as exc:  # report every failure mode plainly
+            print(f"FAILED: {type(exc).__name__}: {exc}")
+            return 1
+        local = peer.writer.get_extra_info("sockname")
+        cea = peer.cea
+        apps = [int.from_bytes(a.data, "big") for a in cea.avps
+                if a.code == dictionary.avp_by_name("Auth-Application-Id").code]
+        print(f"connected from {local[0]}:{local[1]}")
+        print(f"CEA Result-Code {result_code(cea, dictionary)} from "
+              f"{value(cea, dictionary, 'Origin-Host')} ({value(cea, dictionary, 'Origin-Realm')})"
+              f", product {value(cea, dictionary, 'Product-Name')!r}, "
+              f"vendor {value(cea, dictionary, 'Vendor-Id')}, auth applications {apps}")
+        dwr = build(dictionary, "Device-Watchdog", 0, [
+            avp("Origin-Host", origin), avp("Origin-Realm", realm)], request=True)
+        try:
+            dwa = await peer.request(dwr, cfg.timeout)
+            print(f"DWA Result-Code {result_code(dwa, dictionary)}")
+        except Exception as exc:
+            print(f"DWR failed: {type(exc).__name__}: {exc}")
+            await peer.close()
+            return 1
+        await peer.close()
+        print("disconnected (DPR)")
+        return 0
+
+    return asyncio.run(probe())
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(prog="diamemu")
+    sub = parser.add_subparsers(dest="command", required=True)
+
+    p = sub.add_parser("decode", help="decode pcap files into JSON")
+    p.add_argument("pcap", nargs="+")
+    p.add_argument("-o", "--output", default="out", help="output directory (default: out)")
+    p.add_argument("--port", type=int, action="append",
+                   help="extra TCP port to treat as Diameter (repeatable); 3868 is implied, "
+                        "other flows are still auto-detected")
+    p.add_argument("--dictionary", help="path to dictionary.xml")
+    p.add_argument("--split", action="store_true",
+                   help="also write one pretty-printed JSON file per message")
+    p.set_defaults(func=_cmd_decode)
+
+    p = sub.add_parser("replay", help="send decoded operator requests to a Diameter peer")
+    p.add_argument("-c", "--config", help="JSON (or YAML) replay config")
+    p.add_argument("--target", help="host:port of the system under test")
+    p.add_argument("--input", action="append", help="messages.jsonl to replay (repeatable)")
+    p.add_argument("-o", "--output", default="results", help="output directory")
+    p.add_argument("--speed", type=float, help="speed-up factor for original pacing")
+    p.add_argument("--rate", type=float, help="send at a fixed rate (requests/s)")
+    p.add_argument("--asap", action="store_true", help="send as fast as answers allow")
+    p.add_argument("--limit-sessions", type=int, help="replay only the first N sessions")
+    p.add_argument("--limit-requests", type=int, help="send only the first N requests")
+    p.add_argument("--max-sessions", type=int, help="limit concurrent sessions")
+    p.add_argument("--timeout", type=float, help="seconds to wait for each answer")
+    p.add_argument("--msisdn", action="append", metavar="OLD=NEW",
+                   help="replace an MSISDN in all text AVPs (repeatable)")
+    p.add_argument("--dry-run", action="store_true", help="show the selection, send nothing")
+    p.add_argument("--dictionary", help="path to dictionary.xml")
+    p.set_defaults(func=_cmd_replay)
+
+    p = sub.add_parser("probe", help="check a peer accepts us: CER, DWR, DPR, no traffic")
+    p.add_argument("-c", "--config", help="replay config to take target and identity from")
+    p.add_argument("--target", help="host:port")
+    p.add_argument("--origin-host")
+    p.add_argument("--origin-realm")
+    p.add_argument("--dictionary", help="path to dictionary.xml")
+    p.set_defaults(func=_cmd_probe)
+
+    args = parser.parse_args(argv)
+    return args.func(args)
+
+
+if __name__ == "__main__":
+    sys.exit(main())
