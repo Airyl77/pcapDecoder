@@ -1,0 +1,10 @@
+{
+  "listen_host": "0.0.0.0",
+  "listen_port": 3870,
+  "origin_host": "prod1.voice.voo.effortel.com",
+  "origin_realm": "voice.prod.voo.effortel.com",
+  "host_ip": "auto",
+  "templates": "configs/ocs_templates/voo.json",
+  "result_code": 2001,
+  "event_timestamp_offset": 3600
+}

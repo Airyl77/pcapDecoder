@@ -152,6 +152,41 @@ def _cmd_probe(args: argparse.Namespace) -> int:
     return asyncio.run(probe())
 
 
+def _cmd_ocs(args: argparse.Namespace) -> int:
+    """Run the OCS emulator until interrupted."""
+    import asyncio
+    import json
+    import logging
+
+    from .server import Ocs, load_ocs_config
+
+    logging.basicConfig(level=logging.WARNING, format="%(levelname)s %(name)s: %(message)s")
+    host, port = (args.listen.rsplit(":", 1) + [None])[:2] if args.listen else (None, None)
+    cfg = load_ocs_config(args.config, listen_host=host or None,
+                          listen_port=int(port) if port else None,
+                          origin_host=args.origin_host, origin_realm=args.origin_realm,
+                          result_code=args.result_code)
+    dictionary = Dictionary.load(args.dictionary)
+    ocs = Ocs(cfg, dictionary, args.output)
+
+    async def run() -> None:
+        addr = await ocs.start()
+        print(f"OCS emulator listening on {addr[0]}:{addr[1]} as {cfg.origin_host} "
+              f"({cfg.origin_realm}); templates {cfg.templates}, "
+              f"Result-Code {cfg.result_code}, Event-Timestamp offset {cfg.event_timestamp_offset}s; logging to {args.output}/messages.jsonl")
+        try:
+            await asyncio.Event().wait()
+        finally:
+            await ocs.stop()
+
+    try:
+        asyncio.run(run())
+    except KeyboardInterrupt:
+        pass
+    print("stopped; " + json.dumps(ocs.stats))
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="diamemu")
     sub = parser.add_subparsers(dest="command", required=True)
@@ -192,6 +227,16 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--origin-realm")
     p.add_argument("--dictionary", help="path to dictionary.xml")
     p.set_defaults(func=_cmd_probe)
+
+    p = sub.add_parser("ocs", help="run the OCS emulator (answers CCRs from the mediation app)")
+    p.add_argument("-c", "--config", help="JSON (or YAML) OCS config")
+    p.add_argument("--listen", help="host:port to listen on (default 0.0.0.0:3870)")
+    p.add_argument("--origin-host")
+    p.add_argument("--origin-realm")
+    p.add_argument("--result-code", type=int, help="Result-Code for every CCA (default 2001)")
+    p.add_argument("-o", "--output", default="results/ocs", help="log directory")
+    p.add_argument("--dictionary", help="path to dictionary.xml")
+    p.set_defaults(func=_cmd_ocs)
 
     args = parser.parse_args(argv)
     return args.func(args)

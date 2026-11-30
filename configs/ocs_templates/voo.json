@@ -1,0 +1,447 @@
+{
+  "_comment": "CCA templates per CC-Request-Type, taken from real OCS answers. Placeholders: $session_id $origin_host $origin_realm $cc_request_type $cc_request_number $result_code $now (current time + event_timestamp_offset).",
+  "1": {
+    "source": {
+      "capture": "20251201_trace_VOICE_VOO_2.pcap",
+      "frame": 4622
+    },
+    "avps": [
+      {
+        "code": 263,
+        "name": "Session-Id",
+        "flags": {
+          "M": true,
+          "P": false
+        },
+        "value": "$session_id"
+      },
+      {
+        "code": 268,
+        "name": "Result-Code",
+        "flags": {
+          "M": true,
+          "P": false
+        },
+        "value": "$result_code"
+      },
+      {
+        "code": 264,
+        "name": "Origin-Host",
+        "flags": {
+          "M": true,
+          "P": false
+        },
+        "value": "$origin_host"
+      },
+      {
+        "code": 296,
+        "name": "Origin-Realm",
+        "flags": {
+          "M": true,
+          "P": false
+        },
+        "value": "$origin_realm"
+      },
+      {
+        "code": 258,
+        "name": "Auth-Application-Id",
+        "flags": {
+          "M": true,
+          "P": false
+        },
+        "value": 4
+      },
+      {
+        "code": 416,
+        "name": "CC-Request-Type",
+        "flags": {
+          "M": true,
+          "P": false
+        },
+        "value": "$cc_request_type"
+      },
+      {
+        "code": 415,
+        "name": "CC-Request-Number",
+        "flags": {
+          "M": true,
+          "P": false
+        },
+        "value": "$cc_request_number"
+      },
+      {
+        "code": 418,
+        "name": "CC-Session-Failover",
+        "flags": {
+          "M": true,
+          "P": false
+        },
+        "value": 0
+      },
+      {
+        "code": 55,
+        "name": "Event-Timestamp",
+        "flags": {
+          "M": true,
+          "P": false
+        },
+        "value": "$now"
+      },
+      {
+        "code": 456,
+        "name": "Multiple-Services-Credit-Control",
+        "flags": {
+          "M": true,
+          "P": false
+        },
+        "children": [
+          {
+            "code": 431,
+            "name": "Granted-Service-Unit",
+            "flags": {
+              "M": true,
+              "P": false
+            },
+            "children": [
+              {
+                "code": 420,
+                "name": "CC-Time",
+                "flags": {
+                  "M": true,
+                  "P": false
+                },
+                "value": 1
+              }
+            ]
+          },
+          {
+            "code": 439,
+            "name": "Service-Identifier",
+            "flags": {
+              "M": true,
+              "P": false
+            },
+            "value": 0
+          },
+          {
+            "code": 432,
+            "name": "Rating-Group",
+            "flags": {
+              "M": true,
+              "P": false
+            },
+            "value": 0
+          },
+          {
+            "code": 268,
+            "name": "Result-Code",
+            "flags": {
+              "M": true,
+              "P": false
+            },
+            "value": 2001
+          }
+        ]
+      },
+      {
+        "code": 427,
+        "name": "Credit-Control-Failure-Handling",
+        "flags": {
+          "M": true,
+          "P": false
+        },
+        "value": 0
+      },
+      {
+        "code": 448,
+        "name": "Validity-Time",
+        "flags": {
+          "M": true,
+          "P": false
+        },
+        "value": 300
+      },
+      {
+        "code": 30096,
+        "name": "Prefered-Language",
+        "vendor_id": 3902,
+        "flags": {
+          "M": false,
+          "P": false
+        },
+        "value": 5
+      }
+    ]
+  },
+  "2": {
+    "source": {
+      "capture": "20251201_trace_VOICE_VOO_2.pcap",
+      "frame": 4624
+    },
+    "avps": [
+      {
+        "code": 263,
+        "name": "Session-Id",
+        "flags": {
+          "M": true,
+          "P": false
+        },
+        "value": "$session_id"
+      },
+      {
+        "code": 268,
+        "name": "Result-Code",
+        "flags": {
+          "M": true,
+          "P": false
+        },
+        "value": "$result_code"
+      },
+      {
+        "code": 264,
+        "name": "Origin-Host",
+        "flags": {
+          "M": true,
+          "P": false
+        },
+        "value": "$origin_host"
+      },
+      {
+        "code": 296,
+        "name": "Origin-Realm",
+        "flags": {
+          "M": true,
+          "P": false
+        },
+        "value": "$origin_realm"
+      },
+      {
+        "code": 258,
+        "name": "Auth-Application-Id",
+        "flags": {
+          "M": true,
+          "P": false
+        },
+        "value": 4
+      },
+      {
+        "code": 416,
+        "name": "CC-Request-Type",
+        "flags": {
+          "M": true,
+          "P": false
+        },
+        "value": "$cc_request_type"
+      },
+      {
+        "code": 415,
+        "name": "CC-Request-Number",
+        "flags": {
+          "M": true,
+          "P": false
+        },
+        "value": "$cc_request_number"
+      },
+      {
+        "code": 418,
+        "name": "CC-Session-Failover",
+        "flags": {
+          "M": true,
+          "P": false
+        },
+        "value": 0
+      },
+      {
+        "code": 55,
+        "name": "Event-Timestamp",
+        "flags": {
+          "M": true,
+          "P": false
+        },
+        "value": "$now"
+      },
+      {
+        "code": 456,
+        "name": "Multiple-Services-Credit-Control",
+        "flags": {
+          "M": true,
+          "P": false
+        },
+        "children": [
+          {
+            "code": 431,
+            "name": "Granted-Service-Unit",
+            "flags": {
+              "M": true,
+              "P": false
+            },
+            "children": [
+              {
+                "code": 420,
+                "name": "CC-Time",
+                "flags": {
+                  "M": true,
+                  "P": false
+                },
+                "value": 300
+              }
+            ]
+          },
+          {
+            "code": 439,
+            "name": "Service-Identifier",
+            "flags": {
+              "M": true,
+              "P": false
+            },
+            "value": 0
+          },
+          {
+            "code": 432,
+            "name": "Rating-Group",
+            "flags": {
+              "M": true,
+              "P": false
+            },
+            "value": 0
+          },
+          {
+            "code": 268,
+            "name": "Result-Code",
+            "flags": {
+              "M": true,
+              "P": false
+            },
+            "value": 2001
+          }
+        ]
+      },
+      {
+        "code": 427,
+        "name": "Credit-Control-Failure-Handling",
+        "flags": {
+          "M": true,
+          "P": false
+        },
+        "value": 0
+      },
+      {
+        "code": 448,
+        "name": "Validity-Time",
+        "flags": {
+          "M": true,
+          "P": false
+        },
+        "value": 300
+      },
+      {
+        "code": 30096,
+        "name": "Prefered-Language",
+        "vendor_id": 3902,
+        "flags": {
+          "M": false,
+          "P": false
+        },
+        "value": 5
+      }
+    ]
+  },
+  "3": {
+    "source": {
+      "capture": "20251201_trace_VOICE_VOO_2.pcap",
+      "frame": 7594
+    },
+    "avps": [
+      {
+        "code": 263,
+        "name": "Session-Id",
+        "flags": {
+          "M": true,
+          "P": false
+        },
+        "value": "$session_id"
+      },
+      {
+        "code": 268,
+        "name": "Result-Code",
+        "flags": {
+          "M": true,
+          "P": false
+        },
+        "value": "$result_code"
+      },
+      {
+        "code": 264,
+        "name": "Origin-Host",
+        "flags": {
+          "M": true,
+          "P": false
+        },
+        "value": "$origin_host"
+      },
+      {
+        "code": 296,
+        "name": "Origin-Realm",
+        "flags": {
+          "M": true,
+          "P": false
+        },
+        "value": "$origin_realm"
+      },
+      {
+        "code": 258,
+        "name": "Auth-Application-Id",
+        "flags": {
+          "M": true,
+          "P": false
+        },
+        "value": 4
+      },
+      {
+        "code": 416,
+        "name": "CC-Request-Type",
+        "flags": {
+          "M": true,
+          "P": false
+        },
+        "value": "$cc_request_type"
+      },
+      {
+        "code": 415,
+        "name": "CC-Request-Number",
+        "flags": {
+          "M": true,
+          "P": false
+        },
+        "value": "$cc_request_number"
+      },
+      {
+        "code": 418,
+        "name": "CC-Session-Failover",
+        "flags": {
+          "M": true,
+          "P": false
+        },
+        "value": 0
+      },
+      {
+        "code": 55,
+        "name": "Event-Timestamp",
+        "flags": {
+          "M": true,
+          "P": false
+        },
+        "value": "1999-11-30T09:00:00Z"
+      },
+      {
+        "code": 427,
+        "name": "Credit-Control-Failure-Handling",
+        "flags": {
+          "M": true,
+          "P": false
+        },
+        "value": 0
+      }
+    ]
+  }
+}

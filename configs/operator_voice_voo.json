@@ -1,0 +1,20 @@
+{
+  "target_host": "127.0.0.1",
+  "target_port": 3868,
+  "inputs": ["out/20251201_trace_VOICE_VOO/messages.jsonl"],
+
+  "origin_hosts": ["*.rhino.osg"],
+  "destination_realm": "ipbb.prod.be",
+  "require_initial": true,
+
+  "origin_host": "keep",
+  "origin_realm": null,
+  "host_ip": "auto",
+
+  "destination_host": "learn",
+  "event_timestamp": "now",
+
+  "pacing": "original",
+  "speed": 1.0,
+  "timeout": 5.0
+}

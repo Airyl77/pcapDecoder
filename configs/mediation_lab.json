@@ -1,0 +1,21 @@
+{
+  "target_host": "16.0.0.30",
+  "target_port": 3875,
+  "local_port": 3869,
+  "inputs": ["out/20251201_trace_VOICE_VOO/messages.jsonl"],
+
+  "origin_hosts": ["*.rhino.osg"],
+  "destination_realm": "ipbb.prod.be",
+  "require_initial": true,
+
+  "origin_host": "mul-rhino1-prod.rhino.osg",
+  "origin_realm": "osg.orange.be",
+  "host_ip": "auto",
+
+  "destination_host": "learn",
+  "event_timestamp": "now",
+
+  "pacing": "original",
+  "speed": 1.0,
+  "timeout": 5.0
+}
