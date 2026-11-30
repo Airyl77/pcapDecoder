@@ -1,1 +1,0 @@
-{"seq": 1, "original_session_id": "mul-rhino2-prod.rhino.osg;diameterro-ocs-osg-obe-voo;1809277640;12395180", "session_id": "mul-rhino1-prod.rhino.osg;1793712791;0", "cc_request_type": 1, "cc_request_number": 0, "sent_at": 0.003062, "latency_ms": 152.293, "result_code": 3002, "hop_by_hop": 2666653714, "error": "Result-Code 3002"}
