@@ -149,6 +149,9 @@ The emulator stands in for the OCS:
   - Each CCA is built from a template for the request's CC-Request-Type, in `configs/ocs_templates/voo.json`. The templates come from real OCS answers in the VOICE_VOO captures, so the answers have the same AVPs in the same order with the same flags. For example, INITIAL is granted 1 s, UPDATE 300 s, and TERMINATE carries no MSCC.
   - Placeholders in the templates (`$session_id`, `$origin_host`, `$origin_realm`, `$cc_request_type`, `$cc_request_number`, `$result_code`, `$now`) are filled for each request.
   - A request type with no template gets 5012. Commands other than CCR get 3001 with the E bit set.
+- **Live template changes:**
+  - Before each CCR the emulator checks whether the template file has changed and reloads it, so you can change answers without a restart. The console prints `templates reloaded`.
+  - Each template is encoded once while loading. If the file has a JSON error or an AVP that's unknown or invalid, the change is rejected with a `templates NOT reloaded` message and the previous templates stay in use. A broken file at startup stops the emulator.
 - **Logging:** every received and sent message is written to `messages.jsonl` in the JSON format above, together with the dictionary findings for each request. Each CCR also prints one console line. Ctrl-C prints statistics.
 
 | Key | Default | Meaning |
@@ -160,6 +163,7 @@ The emulator stands in for the OCS:
 | `origin_host`, `origin_realm` | `prod1.voice.voo.effortel.com`, `voice.prod.voo.effortel.com` | our identity in CER/CEA and in CCAs |
 | `host_ip`, `product_name`, `vendor_id` | `auto`, `diamemu-ocs`, `0` | CER/CEA values |
 | `templates` | `configs/ocs_templates/voo.json` | CCA templates |
+| `reload_templates` | `true` | re-read the template file whenever it changes |
 | `result_code` | `2001` | fills `$result_code` |
 | `event_timestamp_offset` | `0` | seconds added to `$now` (the real OCS sends local time: use `3600`) |
 

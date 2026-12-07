@@ -207,7 +207,8 @@ def _cmd_ocs(args: argparse.Namespace) -> int:
         addr = await ocs.start()
         print(
             f"OCS emulator listening on {addr[0]}:{addr[1]} as {cfg.origin_host} "
-            f"({cfg.origin_realm}); templates {cfg.templates}, "
+            f"({cfg.origin_realm}); templates {cfg.templates} "
+            f"({'reloaded on change' if cfg.reload_templates else 'fixed'}), "
             f"Result-Code {cfg.result_code}, "
             f"Event-Timestamp offset {cfg.event_timestamp_offset}s; "
             f"logging to {args.output}/messages.jsonl"

@@ -65,6 +65,7 @@ Everything works from one dictionary and one codec: the same code decodes pcaps,
 - `server/ocs.py`, the stage 3 OCS emulator:
   - Each CCA comes from a template in `configs/ocs_templates/voo.json`, one per CC-Request-Type. The templates were taken from real OCS answers (the first VOICE_VOO_2 answers with 2001), and re-encoding them reproduces about 99.7% of the captured answers byte for byte.
   - The templates use placeholders: `$session_id`, `$origin_host`, `$origin_realm`, `$cc_request_type`, `$cc_request_number`, `$result_code` and `$now`.
+  - The template file is reloaded whenever its mtime changes (checked before each CCR). Every template is test-encoded on load, so a bad edit is rejected and the previous templates are kept. A bad file at startup raises an error.
   - A request type with no template gets 5012. Commands other than CCR get 3001 with the E bit set.
   - It listens on `listen_port`, and it also dials every `connect` target (`host:port`), reconnecting every `reconnect_interval`. CCRs are answered the same way on both kinds of connection.
   - Every rx and tx message is written to `<out>/messages.jsonl` in the stage 1 format, with the dictionary findings for each request.

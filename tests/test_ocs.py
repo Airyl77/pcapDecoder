@@ -227,6 +227,53 @@ def test_connects_out_and_answers_ccrs_on_that_connection(dictionary, tmp_path):
     assert again is not None
 
 
+def test_templates_are_reloaded_when_the_file_changes(dictionary, tmp_path):
+    import os
+
+    from diamemu.server.ocs import DEFAULT_TEMPLATES
+
+    path = tmp_path / "templates.json"
+    data = json.loads(DEFAULT_TEMPLATES.read_text())
+    path.write_text(json.dumps(data))
+    messages: list[str] = []
+    cfg = OcsConfig(listen_host="127.0.0.1", listen_port=0, templates=str(path))
+    ocs = Ocs(cfg, dictionary, echo=messages.append)
+
+    def touch():  # make sure the change is visible even on coarse timestamps
+        st = path.stat()
+        os.utime(path, ns=(st.st_atime_ns, st.st_mtime_ns + 1_000_000_000))
+
+    async def send(req):
+        _, [ans] = await exchange_with(ocs, [req])
+        return ans
+
+    async def exchange_with(o, reqs):
+        _, port = await o.start()
+        try:
+            peer = await connect("127.0.0.1", port, dictionary, MEDIATION)
+            answers = [await peer.request(r, 2) for r in reqs]
+            await peer.close()
+            return o, answers
+        finally:
+            await o.stop()
+
+    assert granted_time(asyncio.run(send(ccr(dictionary))), dictionary) == 1
+
+    # edit: grant 60 s on INITIAL
+    data["1"]["avps"][9]["children"][0]["children"][0]["value"] = 60
+    path.write_text(json.dumps(data))
+    touch()
+    assert granted_time(asyncio.run(send(ccr(dictionary))), dictionary) == 60
+    assert any("templates reloaded" in m for m in messages)
+
+    # a broken edit is rejected and the last good templates stay in use
+    data["1"]["avps"].append({"name": "No-Such-AVP", "value": 1})
+    path.write_text(json.dumps(data))
+    touch()
+    assert granted_time(asyncio.run(send(ccr(dictionary))), dictionary) == 60
+    assert any("NOT reloaded" in m and "template 1" in m for m in messages)
+
+
 def test_config_rejects_unknown_keys(tmp_path):
     bad = tmp_path / "c.json"
     bad.write_text('{"listen_prot": 1}')

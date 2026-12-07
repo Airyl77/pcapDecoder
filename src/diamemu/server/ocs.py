@@ -5,6 +5,9 @@ configs/ocs_templates/voo.json, taken from real OCS answers in the traces).
 Template values may be placeholders, filled per request:
 $session_id, $origin_host, $origin_realm, $cc_request_type, $cc_request_number,
 $result_code and $now (current time + event_timestamp_offset seconds).
+The template file is re-read when it changes, so answers can be edited while
+the emulator runs. A file that doesn't load or doesn't encode is rejected and
+the previous templates stay in use.
 Every received and sent message is logged in the stage 1 JSON format, together
 with any dictionary findings in the request.
 """
@@ -15,6 +18,7 @@ import asyncio
 import contextlib
 import copy
 import json
+import os
 import time
 from dataclasses import dataclass, field, fields
 from datetime import UTC, datetime
@@ -54,6 +58,7 @@ class OcsConfig:
     connect: list[str] = field(default_factory=list)
     connect_local_port: int = 0  # fixed source port for outgoing connections (0 = any)
     reconnect_interval: float = 10.0  # seconds between attempts while a peer is down
+    reload_templates: bool = True  # re-read the template file when it changes
 
 
 def load_ocs_config(path: str | Path | None, **overrides) -> OcsConfig:
@@ -92,8 +97,9 @@ class Ocs:
             vendor_id=cfg.vendor_id,
             product_name=cfg.product_name,
         )
-        self.templates = load_templates(cfg.templates)
         self.echo = echo
+        self._templates_mtime = _mtime(cfg.templates)
+        self.templates = self._load_checked_templates()  # a bad file fails at startup
         self.peers: list[Peer] = []
         self.server: asyncio.Server | None = None
         self._dialers: list[asyncio.Task] = []
@@ -131,9 +137,16 @@ class Ocs:
                     avp("CC-Request-Number", number),
                 ],
             )
+        fill = self._fill(value(req, self.dictionary, "Session-Id"), rtype, number)
+        ans = self._render(template, fill, req.application_id)
+        ans.flags = answer_flags(req)
+        ans.hop_by_hop, ans.end_to_end = req.hop_by_hop, req.end_to_end
+        return ans
+
+    def _fill(self, session_id: str, rtype: int, number: int) -> dict[str, Any]:
         now = datetime.fromtimestamp(time.time() + self.cfg.event_timestamp_offset, UTC)
-        fill = {
-            "$session_id": value(req, self.dictionary, "Session-Id"),
+        return {
+            "$session_id": session_id,
             "$origin_host": self.identity.origin_host,
             "$origin_realm": self.identity.origin_realm,
             "$cc_request_type": rtype,
@@ -141,20 +154,49 @@ class Ocs:
             "$result_code": self.cfg.result_code,
             "$now": now.strftime("%Y-%m-%dT%H:%M:%SZ"),
         }
+
+    def _render(self, template: list[dict], fill: dict[str, Any], application_id: int) -> Message:
         doc = {
             "header": {
                 "flags": {},
-                "command_code": req.command_code,
-                "application_id": req.application_id,
+                "command_code": CMD_CREDIT_CONTROL,
+                "application_id": application_id,
             },
             "avps": _substitute(copy.deepcopy(template), fill),
         }
-        ans = dict_to_message(doc, self.dictionary)
-        ans.flags = answer_flags(req)
-        ans.hop_by_hop, ans.end_to_end = req.hop_by_hop, req.end_to_end
-        return ans
+        return dict_to_message(doc, self.dictionary)
+
+    # ---- templates -----------------------------------------------------
+
+    def _load_checked_templates(self) -> dict[int, list[dict]]:
+        """Load the template file and encode each template once, so errors show up now."""
+        templates = load_templates(self.cfg.templates)
+        for rtype, template in templates.items():
+            try:
+                self._render(template, self._fill("check;1", rtype, 0), 4)
+            except Exception as exc:
+                raise ValueError(f"template {rtype}: {type(exc).__name__}: {exc}") from exc
+        return templates
+
+    def reload_templates_if_changed(self) -> None:
+        mtime = _mtime(self.cfg.templates)
+        if mtime is None or mtime == self._templates_mtime:
+            return
+        self._templates_mtime = mtime
+        stamp = time.strftime("%H:%M:%S")
+        try:
+            self.templates = self._load_checked_templates()
+        except Exception as exc:
+            self.echo(f"{stamp} templates NOT reloaded, keeping the previous ones: {exc}")
+            return
+        types = ", ".join(str(t) for t in sorted(self.templates))
+        self.echo(f"{stamp} templates reloaded from {self.cfg.templates} (request types {types})")
+
+    # ---- handling ------------------------------------------------------
 
     async def handle(self, peer: Peer, req: Message) -> Message:
+        if self.cfg.reload_templates:
+            self.reload_templates_if_changed()
         rx = self._record("rx", peer, req)
         ans = self.build_answer(peer, req)
         self._record("tx", peer, ans)
@@ -265,6 +307,13 @@ class Ocs:
         if self._log:
             self._log.close()
             self._log = None
+
+
+def _mtime(path: str | Path) -> int | None:
+    try:
+        return os.stat(path).st_mtime_ns
+    except OSError:
+        return None
 
 
 def _substitute(avps: list[dict], fill: dict) -> list[dict]:
