@@ -76,6 +76,33 @@ Output goes to `out/<capture name>/`:
   - `malformed`
   - `unexpected_child`
 
+### Split per subscriber
+
+```bash
+diamemu split out/20251201_trace_VOICE_VOO/messages.jsonl out/20251201_trace_VOICE_VOO_2/messages.jsonl
+diamemu split "pcap samples/20251201_trace_VOICE_VOO.pcap" --msisdn 32471679969    # straight from a pcap
+```
+
+The splitter groups every message by Session-Id and assigns each session to its subscriber: the Subscription-Id-Data of its requests, preferring the E.164 MSISDN. It writes `out/subscribers/<msisdn>/`. The two files there are seen from the mediation app's side:
+
+| File | Content |
+|---|---|
+| `input.jsonl` | messages sent **to** the mediation app: the operator's CCRs and the OCS's CCAs |
+| `output.jsonl` | messages the mediation app **sent**: its CCRs to the OCS and its CCAs to the operator, i.e. the expected results |
+
+- **Input or output:** messages whose Origin-Realm is the mediation app's go to output. The default realm is `ipbb.prod.be`; change it with `--mediation-realm`.
+- **Copies:** each message is kept once, even when it was captured at several tap points or on both sides of a relay. Copies are recognised by End-to-End identifier, because relays rewrite Hop-by-Hop.
+- **Capture name:** each message gets `meta.capture`, the name of the capture it came from.
+- **Index:** `out/subscribers/index.json` lists every subscriber's sessions with their request types and whether they were terminated.
+- **Selection:** `--msisdn` (repeatable) writes only the subscribers you name.
+
+To replay a single subscriber:
+
+```bash
+diamemu replay -c configs/mediation_lab.json --input out/subscribers/32471679969/input.jsonl \
+    --msisdn 32471679969=32492003005 --asap -o results/sub_32471679969
+```
+
 ## 2. Replay operator traffic
 
 ```bash

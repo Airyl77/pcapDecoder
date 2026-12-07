@@ -24,6 +24,7 @@ uv run pytest tests/test_replay.py -k msisdn    # single test
 uv run pytest -m "not tshark"              # skip tshark comparison (slow)
 
 uv run diamemu decode "pcap samples/X.pcap" -o out [--port 3869 --port 3875]
+uv run diamemu split out/*VOICE_VOO*/messages.jsonl [--msisdn N]   # -> out/subscribers/<msisdn>/{input,output}.jsonl
 uv run diamemu replay -c configs/mediation_lab.json --dry-run
 uv run diamemu replay -c configs/mediation_lab.json --limit-requests 1 --asap --msisdn OLD=NEW -o results/run
 uv run diamemu probe -c configs/mediation_lab.json   # CER/DWR/DPR only, no traffic
@@ -51,6 +52,13 @@ Everything works from one dictionary and one codec: the same code decodes pcaps,
   - Don't replace this with in-order reassembly; that lost about 65% of the messages.
   - Flows are detected by a valid header, not only by port.
 - `decode.py`: for each pcap it writes `out/<stem>/messages.jsonl`, `index.json` (request/answer pairs, matched after the fact so order doesn't matter) and `report.json`.
+- `split.py`: splits decoded messages (or pcaps, decoded first) per subscriber.
+  - Messages are grouped by Session-Id. The subscriber is the E.164 Subscription-Id-Data from the session's requests.
+  - It writes `input.jsonl`, the messages sent to the mediation app, and `output.jsonl`, the messages the app sent. The split is by Origin-Realm `ipbb.prod.be`.
+  - Copies are deduplicated on End-to-End, not Hop-by-Hop, because the OCS leg goes through a relay that rewrites Hop-by-Hop.
+  - Mediation behaviour that the split shows up:
+    - one operator CCR can cause several CCRs towards the OCS;
+    - some requests are answered without contacting the OCS.
 - `peer.py`: an asyncio Diameter peer.
   - Handles CER/CEA, DWR/DWA and DPR/DPA automatically and correlates answers by hop-by-hop identifier.
   - `connect()` binds the socket first, with SO_REUSEADDR, because the mediation app only accepts source port 3869.

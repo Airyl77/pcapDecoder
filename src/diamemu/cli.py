@@ -54,6 +54,36 @@ def _cmd_decode(args: argparse.Namespace) -> int:
     return 0
 
 
+def _cmd_split(args: argparse.Namespace) -> int:
+    import tempfile
+
+    from .split import split_by_subscriber
+
+    with tempfile.TemporaryDirectory(prefix="diamemu-split-") as tmp:
+        inputs = []
+        for path in args.input:
+            if Path(path).suffix.lower() in (".pcap", ".pcapng", ".cap"):
+                dictionary = Dictionary.load(args.dictionary)
+                ports = set(DEFAULT_PORTS) | set(args.port or ())
+                decoded = Path(tmp) / Path(path).stem
+                report = decode_pcap(path, decoded, dictionary, ports)
+                print(f"decoded {path}: {report['messages']} messages")
+                inputs.append(decoded / "messages.jsonl")
+            else:
+                inputs.append(Path(path))
+        s = split_by_subscriber(inputs, args.output, args.mediation_realm, args.msisdn)
+    print(
+        f"{s['messages']} messages ({s['copies_dropped']} capture copies dropped, "
+        f"{s['without_session']} without Session-Id) -> {s['sessions']} sessions, "
+        f"{s['subscribers']} subscribers"
+    )
+    print(f"written to {args.output}/<subscriber>/input.jsonl, output.jsonl and index.json")
+    if args.msisdn and s["subscribers"] < len(set(args.msisdn)):
+        print("warning: some requested subscribers were not found", file=sys.stderr)
+        return 1
+    return 0
+
+
 def _cmd_replay(args: argparse.Namespace) -> int:
     from .client import load_config, replay, select_sessions
 
@@ -249,6 +279,23 @@ def main(argv: list[str] | None = None) -> int:
         "--split", action="store_true", help="also write one pretty-printed JSON file per message"
     )
     p.set_defaults(func=_cmd_decode)
+
+    p = sub.add_parser("split", help="split decoded captures (or pcaps) per subscriber")
+    p.add_argument("input", nargs="+", help="messages.jsonl from decode, or pcap files")
+    p.add_argument(
+        "-o", "--output", default="out/subscribers", help="output directory (default: %(default)s)"
+    )
+    p.add_argument(
+        "--msisdn", action="append", help="only these subscribers (repeatable; default: all)"
+    )
+    p.add_argument(
+        "--mediation-realm",
+        default="ipbb.prod.be",
+        help="Origin-Realm of the mediation app; its messages go to output.jsonl",
+    )
+    p.add_argument("--port", type=int, action="append", help="extra Diameter port for pcaps")
+    p.add_argument("--dictionary", help="path to dictionary.xml")
+    p.set_defaults(func=_cmd_split)
 
     p = sub.add_parser("replay", help="send decoded operator requests to a Diameter peer")
     p.add_argument("-c", "--config", help="JSON (or YAML) replay config")
