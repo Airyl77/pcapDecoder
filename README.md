@@ -30,7 +30,7 @@ Optional: install `tshark` (Wireshark 4.x) to run the decoder comparison tests.
 ## 1. Decode captures
 
 ```bash
-diamemu decode "pcap samples/20251201_trace_VOICE_VOO.pcap" -o out --port 3869 --port 3875
+diamemu decode "pcap samples/20251201_trace.pcap" -o out --port 3869 --port 3875
 ```
 
 - Reads pcap and pcapng files: Ethernet, Linux cooked capture (SLL/SLL2), raw IP or null loopback; VLAN tags; IPv4/IPv6; TCP and SCTP.
@@ -79,8 +79,8 @@ Output goes to `out/<capture name>/`:
 ### Split per subscriber
 
 ```bash
-diamemu split out/20251201_trace_VOICE_VOO/messages.jsonl out/20251201_trace_VOICE_VOO_2/messages.jsonl
-diamemu split "pcap samples/20251201_trace_VOICE_VOO.pcap" --msisdn 32471679969    # straight from a pcap
+diamemu split out/20251201_trace_VOICE_VOO/messages.jsonl out/20251201_trace/messages.jsonl
+diamemu split "pcap samples/20251201_trace.pcap" --msisdn 399999969    # straight from a pcap
 ```
 
 The splitter groups every message by Session-Id and assigns each session to its subscriber: the Subscription-Id-Data of its requests, preferring the E.164 MSISDN. It writes `out/subscribers/<msisdn>/`. The two files there are seen from the mediation app's side:
@@ -99,8 +99,8 @@ The splitter groups every message by Session-Id and assigns each session to its 
 To replay a single subscriber:
 
 ```bash
-diamemu replay -c configs/mediation_lab.json --input out/subscribers/32471679969/input.jsonl \
-    --msisdn 32471679969=32492003005 --asap -o results/sub_32471679969
+diamemu replay -c configs/mediation_lab.json --input out/subscribers/471679969/input.jsonl \
+    --msisdn 471679969=492003005 --asap -o results/sub_471679969
 ```
 
 ## 2. Replay operator traffic
@@ -164,7 +164,7 @@ Unknown keys are rejected. Two configs are included:
 
 ```bash
 diamemu ocs -c configs/ocs_lab.json -o results/ocs_lab
-diamemu ocs --listen 0.0.0.0:3868 --connect 16.0.0.30:3878 --origin-host dtr1.comverse.com --origin-realm comverse.com
+diamemu ocs --listen 0.0.0.0:3868 --connect 16.0.0.30:3878 --origin-host dtr1.example.com --origin-realm example.com
 ```
 
 The emulator stands in for the OCS:
@@ -187,20 +187,20 @@ The emulator stands in for the OCS:
 | `connect` | `[]` | `host:port` peers to connect to |
 | `connect_local_port` | `0` (any) | fixed source port for outgoing connections |
 | `reconnect_interval` | `10.0` | seconds between connection attempts |
-| `origin_host`, `origin_realm` | `prod1.voice.voo.effortel.com`, `voice.prod.voo.effortel.com` | our identity in CER/CEA and in CCAs |
+| `origin_host`, `origin_realm` | `prod1.voice.example.com`, `voice.prod.example.com` | our identity in CER/CEA and in CCAs |
 | `host_ip`, `product_name`, `vendor_id` | `auto`, `diamemu-ocs`, `0` | CER/CEA values |
 | `templates` | `configs/ocs_templates/voo.json` | CCA templates |
 | `reload_templates` | `true` | re-read the template file whenever it changes |
 | `result_code` | `2001` | fills `$result_code` |
 | `event_timestamp_offset` | `0` | seconds added to `$now` (the real OCS sends local time: use `3600`) |
 
-`configs/ocs_lab.json` is the lab setup: identity `dtr1.comverse.com` / `comverse.com`, listening on 3868 and connecting to the mediation app at 16.0.0.30:3878. Before you send traffic, check that the app reports the peer as OPEN.
+`configs/ocs_lab.json` is the lab setup: identity `dtr1.example.com` / `example.com`, listening on 3868 and connecting to the mediation app at 16.0.0.30:3878. Before you send traffic, check that the app reports the peer as OPEN.
 
 ### Templates from recorded answers
 
 ```bash
-diamemu template out/subscribers/32455123954 -o configs/ocs_templates/sub_32455123954.json
-diamemu template out/20251201_trace_VOICE_VOO_2/messages.jsonl --msisdn 32496255679 -o configs/ocs_templates/x.json
+diamemu template out/subscribers/32455123954 -o configs/ocs_templates/sub_455123954.json
+diamemu template out/20251201_trace/messages.jsonl --msisdn 496255679 -o configs/ocs_templates/x.json
 ```
 
 `diamemu template` builds a template file from real OCS answers, so the emulator answers the way the real OCS answered that traffic.
@@ -226,7 +226,7 @@ A full lab run uses two terminals:
 ```bash
 diamemu ocs -c configs/ocs_lab.json -o results/ocs_lab                       # terminal 1
 diamemu replay -c configs/mediation_lab.json --limit-sessions 1 --asap \
-    --msisdn 32471679969=32492003005 -o results/run1                         # terminal 2
+    --msisdn 471679969=492003005 -o results/run1                         # terminal 2
 ```
 
 ## Dictionaries
