@@ -84,6 +84,50 @@ def _cmd_split(args: argparse.Namespace) -> int:
     return 0
 
 
+def _cmd_template(args: argparse.Namespace) -> int:
+    import json
+    import os
+    import tempfile
+
+    from .server import Ocs, OcsConfig
+    from .server.ocs import DEFAULT_TEMPLATES
+    from .server.templates import build_templates
+
+    base = None if args.no_base else (args.base or DEFAULT_TEMPLATES)
+    content, report = build_templates(args.input, base, args.mediation_realm, args.msisdn)
+    recorded = [k for k, v in report["by_request_type"].items() if v["recorded"]]
+    if not recorded:
+        print("error: no OCS answers found in the input", file=sys.stderr)
+        return 1
+    out = Path(args.output)
+    out.parent.mkdir(parents=True, exist_ok=True)
+    # write to a temporary file, check it the way the emulator does, then move it in place
+    fd, tmp = tempfile.mkstemp(dir=out.parent, prefix=".template-", suffix=".json")
+    with os.fdopen(fd, "w", encoding="utf-8") as f:
+        json.dump(content, f, indent=1)
+        f.write("\n")
+    try:
+        Ocs(OcsConfig(templates=tmp), Dictionary.load(args.dictionary), echo=lambda *_: None)
+    except Exception as exc:
+        os.unlink(tmp)
+        print(f"error: generated templates don't encode: {exc}", file=sys.stderr)
+        return 1
+    os.replace(tmp, out)
+    print(f"{report['answers']} OCS answers found")
+    for rtype, info in report["by_request_type"].items():
+        used = info["used"]
+        if isinstance(used, dict):
+            where = (
+                f"subscriber {used['subscriber']}, {used['capture']} frame {used['frame']}, "
+                f"Result-Code {used['result_code']}"
+            )
+        else:
+            where = used
+        print(f"  CC-Request-Type {rtype}: {info['recorded']} recorded; using {where}")
+    print(f"written to {out}")
+    return 0
+
+
 def _cmd_replay(args: argparse.Namespace) -> int:
     from .client import load_config, replay, select_sessions
 
@@ -296,6 +340,28 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--port", type=int, action="append", help="extra Diameter port for pcaps")
     p.add_argument("--dictionary", help="path to dictionary.xml")
     p.set_defaults(func=_cmd_split)
+
+    p = sub.add_parser("template", help="build an OCS emulator template file from OCS answers")
+    p.add_argument(
+        "input",
+        nargs="+",
+        help="subscriber directory from split, or messages.jsonl / input.jsonl files",
+    )
+    p.add_argument("-o", "--output", required=True, help="template file to write")
+    p.add_argument("--msisdn", action="append", help="only answers for these subscribers")
+    p.add_argument(
+        "--base",
+        help="take request types without a recorded answer from this template file "
+        "(default: configs/ocs_templates/voo.json)",
+    )
+    p.add_argument("--no-base", action="store_true", help="only recorded request types")
+    p.add_argument(
+        "--mediation-realm",
+        default="ipbb.prod.be",
+        help="Origin-Realm of the mediation app; answers from other realms are OCS answers",
+    )
+    p.add_argument("--dictionary", help="path to dictionary.xml")
+    p.set_defaults(func=_cmd_template)
 
     p = sub.add_parser("replay", help="send decoded operator requests to a Diameter peer")
     p.add_argument("-c", "--config", help="JSON (or YAML) replay config")

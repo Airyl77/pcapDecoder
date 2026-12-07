@@ -25,6 +25,7 @@ uv run pytest -m "not tshark"              # skip tshark comparison (slow)
 
 uv run diamemu decode "pcap samples/X.pcap" -o out [--port 3869 --port 3875]
 uv run diamemu split out/*VOICE_VOO*/messages.jsonl [--msisdn N]   # -> out/subscribers/<msisdn>/{input,output}.jsonl
+uv run diamemu template out/subscribers/<msisdn> -o configs/ocs_templates/<name>.json   # OCS answers -> templates
 uv run diamemu replay -c configs/mediation_lab.json --dry-run
 uv run diamemu replay -c configs/mediation_lab.json --limit-requests 1 --asap --msisdn OLD=NEW -o results/run
 uv run diamemu probe -c configs/mediation_lab.json   # CER/DWR/DPR only, no traffic
@@ -59,6 +60,10 @@ Everything works from one dictionary and one codec: the same code decodes pcaps,
   - Mediation behaviour that the split shows up:
     - one operator CCR can cause several CCRs towards the OCS;
     - some requests are answered without contacting the OCS.
+- `server/templates.py`: builds emulator template files from recorded OCS answers, meaning CCAs whose Origin-Realm isn't the mediation app's.
+  - It keeps one answer per CC-Request-Type, preferring 2001.
+  - Only top-level AVPs become placeholders. Result-Code becomes `$result_code` only when it is 2001. Event-Timestamp becomes `$now` only when it was within a day of capture time, so the fixed 1999 TERMINATE timestamp is kept.
+  - Generating from VOICE_VOO_2 must reproduce `configs/ocs_templates/voo.json`. `tests/test_templates.py` checks this.
 - `peer.py`: an asyncio Diameter peer.
   - Handles CER/CEA, DWR/DWA and DPR/DPA automatically and correlates answers by hop-by-hop identifier.
   - `connect()` binds the socket first, with SO_REUSEADDR, because the mediation app only accepts source port 3869.

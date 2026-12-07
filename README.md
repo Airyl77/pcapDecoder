@@ -196,6 +196,31 @@ The emulator stands in for the OCS:
 
 `configs/ocs_lab.json` is the lab setup: identity `dtr1.comverse.com` / `comverse.com`, listening on 3868 and connecting to the mediation app at 16.0.0.30:3878. Before you send traffic, check that the app reports the peer as OPEN.
 
+### Templates from recorded answers
+
+```bash
+diamemu template out/subscribers/32455123954 -o configs/ocs_templates/sub_32455123954.json
+diamemu template out/20251201_trace_VOICE_VOO_2/messages.jsonl --msisdn 32496255679 -o configs/ocs_templates/x.json
+```
+
+`diamemu template` builds a template file from real OCS answers, so the emulator answers the way the real OCS answered that traffic.
+
+- **Inputs:**
+  - a subscriber directory from `split` (both its files are read);
+  - one or more `messages.jsonl` files from `decode`, optionally narrowed to some subscribers with `--msisdn`.
+- **Choosing the answer:** for each CC-Request-Type, one recorded OCS answer becomes the template. An OCS answer is a CCA whose Origin-Realm isn't the mediation app's. A 2001 answer is preferred; otherwise the first answer of that type is used.
+- **Placeholders:**
+  - These AVPs become placeholders: Session-Id, Origin-Host, Origin-Realm, CC-Request-Type and CC-Request-Number.
+  - A top-level Result-Code of 2001 becomes `$result_code`, so `--result-code` still applies. Any other code, such as 4012, is kept as recorded.
+  - Event-Timestamp becomes `$now` when it was a live time. Fixed values, such as the real OCS's 1999 date on TERMINATE, are kept.
+  - Values inside grouped AVPs, such as MSCC, are always kept as recorded.
+- **Missing request types:** types with no recorded answer are copied from `--base` (default `configs/ocs_templates/voo.json`). Use `--no-base` to write only the recorded types. Each template's `source` records where it came from.
+- **Validation:** the file is test-encoded the same way the emulator loads it, and is only written if that succeeds.
+
+Generating from the VOICE_VOO_2 capture reproduces the shipped `voo.json` exactly.
+
+To use a generated file, set `"templates"` in the OCS config to it. If the emulator is already running, you can instead copy the generated file over its current template file; it reloads on the next CCR.
+
 A full lab run uses two terminals:
 
 ```bash

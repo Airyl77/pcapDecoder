@@ -89,7 +89,7 @@ def load_messages(paths: Iterable[str | Path]) -> tuple[list[dict], int]:
                     copies += 1
                     continue
                 seen.add(key)
-                doc["meta"]["capture"] = capture
+                doc["meta"].setdefault("capture", capture)  # split files already carry it
                 docs.append(doc)
     docs.sort(key=lambda d: d["meta"]["ts"])
     return docs, copies
