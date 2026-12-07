@@ -76,9 +76,7 @@ def _avp_to_dict(
     out["type"] = defn.type_name if defn else "Unknown"
 
     if avp.children is not None:
-        out["children"] = [
-            _avp_to_dict(c, dictionary, defn, path, findings) for c in avp.children
-        ]
+        out["children"] = [_avp_to_dict(c, dictionary, defn, path, findings) for c in avp.children]
         return out
 
     kind = defn.kind if defn else "octets"
@@ -95,10 +93,11 @@ def _avp_to_dict(
     except (ValueError, OverflowError, OSError) as exc:
         out.pop("encoding", None)
         out["raw_hex"] = avp.data.hex()
-        findings.append(finding("raw_fallback", path, f"{defn.type_name}: {exc}"))
+        type_name = defn.type_name if defn else "Unknown"
+        findings.append(finding("raw_fallback", path, f"{type_name}: {exc}"))
         return out
     out["value"] = value
-    if kind == "enum":
+    if kind == "enum" and defn is not None:
         label = defn.enums.get(value)
         if label is not None:
             out["enum_name"] = label
@@ -145,7 +144,7 @@ def _dict_to_avp(d: dict, dictionary: Dictionary) -> Avp:
         code, vendor = defn.code, d.get("vendor_id", defn.vendor_id or None)
 
     if "flags" in d:
-        flags = (AVP_MANDATORY if d["flags"].get("M") else 0)
+        flags = AVP_MANDATORY if d["flags"].get("M") else 0
         flags |= AVP_PROTECTED if d["flags"].get("P") else 0
     else:
         flags = AVP_MANDATORY if defn is not None and defn.mandatory == "must" else 0
@@ -160,7 +159,7 @@ def _dict_to_avp(d: dict, dictionary: Dictionary) -> Avp:
         kind = defn.kind if defn else "octets"
         kind = d.get("encoding") or _DEFAULT_ENCODING.get(kind, kind)
         value = d["value"]
-        if kind == "enum" and isinstance(value, str):
+        if kind == "enum" and isinstance(value, str) and defn is not None:
             resolved = defn.enum_value(value)
             if resolved is None:
                 raise ValueError(f"{defn.name}: unknown enum name {value!r}")

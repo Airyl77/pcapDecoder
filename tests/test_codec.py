@@ -131,9 +131,13 @@ def test_bare_ipaddress_keeps_its_captured_form(dictionary):
 def test_new_ipaddress_value_is_written_with_address_family(dictionary):
     # Regression: Host-IP-Address went out as 4 bare bytes and the peer rejected
     # the CER with 5012 "Only the IPv4 and IPv6 address families are supported".
-    doc = {"header": {"flags": {"request": True}, "command_code": 257, "application_id": 0},
-           "avps": [{"name": "Host-IP-Address", "value": "192.168.8.178"},
-                    {"name": "Host-IP-Address", "value": "2001:db8::1"}]}
+    doc = {
+        "header": {"flags": {"request": True}, "command_code": 257, "application_id": 0},
+        "avps": [
+            {"name": "Host-IP-Address", "value": "192.168.8.178"},
+            {"name": "Host-IP-Address", "value": "2001:db8::1"},
+        ],
+    }
     v4, v6 = dict_to_message(doc, dictionary).avps
     assert v4.data == b"\0\x01" + bytes([192, 168, 8, 178])
     assert v6.data[:2] == b"\0\x02" and len(v6.data) == 18

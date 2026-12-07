@@ -8,7 +8,7 @@ import pytest
 from diamemu.codec import encode_message, parse_message
 from diamemu.dictionary import Dictionary
 from diamemu.messages import avp, build, find, value
-from diamemu.peer import Identity, connect
+from diamemu.peer import Identity, connect, serve
 from diamemu.server import Ocs, OcsConfig, load_ocs_config
 
 MEDIATION = Identity("VOICE-OBE.drfbor1.ipbb.prod.be", "ipbb.prod.be")
@@ -20,28 +20,48 @@ def dictionary():
 
 
 def ccr(dictionary, request_type=1, number=0):
-    return build(dictionary, 272, 4, [
-        avp("Session-Id", "mul-rhino1-prod.rhino.osg;1;0"),
-        avp("Origin-Host", MEDIATION.origin_host),
-        avp("Origin-Realm", MEDIATION.origin_realm),
-        avp("Destination-Realm", "voice.prod.voo.effortel.com"),
-        avp("Destination-Host", "prod1.voice.voo.effortel.com"),
-        avp("Auth-Application-Id", 4),
-        avp("Service-Context-Id", "32260@3gpp.org"),
-        avp("CC-Request-Type", request_type),
-        avp("CC-Request-Number", number),
-        avp("Route-Record", "relay.example"),
-        avp("Subscription-Id", children=[
-            avp("Subscription-Id-Type", 0), avp("Subscription-Id-Data", "32466013468")]),
-        avp("Multiple-Services-Credit-Control", children=[
-            avp("Requested-Service-Unit", children=[avp("CC-Time", 0)]),
-            avp("Rating-Group", 100)]),
-    ], request=True, proxiable=True)
+    return build(
+        dictionary,
+        272,
+        4,
+        [
+            avp("Session-Id", "mul-rhino1-prod.rhino.osg;1;0"),
+            avp("Origin-Host", MEDIATION.origin_host),
+            avp("Origin-Realm", MEDIATION.origin_realm),
+            avp("Destination-Realm", "voice.prod.voo.effortel.com"),
+            avp("Destination-Host", "prod1.voice.voo.effortel.com"),
+            avp("Auth-Application-Id", 4),
+            avp("Service-Context-Id", "32260@3gpp.org"),
+            avp("CC-Request-Type", request_type),
+            avp("CC-Request-Number", number),
+            avp("Route-Record", "relay.example"),
+            avp(
+                "Subscription-Id",
+                children=[
+                    avp("Subscription-Id-Type", 0),
+                    avp("Subscription-Id-Data", "32466013468"),
+                ],
+            ),
+            avp(
+                "Multiple-Services-Credit-Control",
+                children=[
+                    avp("Requested-Service-Unit", children=[avp("CC-Time", 0)]),
+                    avp("Rating-Group", 100),
+                ],
+            ),
+        ],
+        request=True,
+        proxiable=True,
+    )
 
 
 async def exchange(dictionary, tmp_path, requests, cfg=None):
-    ocs = Ocs(cfg or OcsConfig(listen_host="127.0.0.1", listen_port=0), dictionary, tmp_path,
-              echo=lambda *_: None)
+    ocs = Ocs(
+        cfg or OcsConfig(listen_host="127.0.0.1", listen_port=0),
+        dictionary,
+        tmp_path,
+        echo=lambda *_: None,
+    )
     _, port = await ocs.start()
     try:
         peer = await connect("127.0.0.1", port, dictionary, MEDIATION)
@@ -57,19 +77,39 @@ def names(msg, dictionary):
 
 
 INITIAL_LAYOUT = [
-    "Session-Id", "Result-Code", "Origin-Host", "Origin-Realm", "Auth-Application-Id",
-    "CC-Request-Type", "CC-Request-Number", "CC-Session-Failover", "Event-Timestamp",
-    "Multiple-Services-Credit-Control", "Credit-Control-Failure-Handling", "Validity-Time",
-    "Prefered-Language"]
+    "Session-Id",
+    "Result-Code",
+    "Origin-Host",
+    "Origin-Realm",
+    "Auth-Application-Id",
+    "CC-Request-Type",
+    "CC-Request-Number",
+    "CC-Session-Failover",
+    "Event-Timestamp",
+    "Multiple-Services-Credit-Control",
+    "Credit-Control-Failure-Handling",
+    "Validity-Time",
+    "Prefered-Language",
+]
 TERMINATE_LAYOUT = [
-    "Session-Id", "Result-Code", "Origin-Host", "Origin-Realm", "Auth-Application-Id",
-    "CC-Request-Type", "CC-Request-Number", "CC-Session-Failover", "Event-Timestamp",
-    "Credit-Control-Failure-Handling"]
+    "Session-Id",
+    "Result-Code",
+    "Origin-Host",
+    "Origin-Realm",
+    "Auth-Application-Id",
+    "CC-Request-Type",
+    "CC-Request-Number",
+    "CC-Session-Failover",
+    "Event-Timestamp",
+    "Credit-Control-Failure-Handling",
+]
 
 
 def granted_time(ans, dictionary):
     mscc = find(ans, dictionary, "Multiple-Services-Credit-Control")
+    assert mscc is not None and mscc.children is not None
     gsu = find(mscc.children, dictionary, "Granted-Service-Unit")
+    assert gsu is not None and gsu.children is not None
     return value(gsu.children, dictionary, "CC-Time")
 
 
@@ -81,18 +121,23 @@ def test_answers_follow_the_trace_layout_per_request_type(dictionary, tmp_path):
     assert names(upd, dictionary) == INITIAL_LAYOUT
     assert names(term, dictionary) == TERMINATE_LAYOUT
     assert (granted_time(ini, dictionary), granted_time(upd, dictionary)) == (1, 300)
-    for ans, req in zip((ini, upd, term), reqs):
+    for ans, req in zip((ini, upd, term), reqs, strict=True):
         assert not ans.is_request and ans.flags & 0x40  # P kept, R cleared
         assert (ans.hop_by_hop, ans.end_to_end) == (req.hop_by_hop, req.end_to_end)
         assert value(ans, dictionary, "Session-Id") == "mul-rhino1-prod.rhino.osg;1;0"
         assert value(ans, dictionary, "Result-Code") == 2001
         assert value(ans, dictionary, "Origin-Host") == "prod1.voice.voo.effortel.com"
         assert value(ans, dictionary, "Origin-Realm") == "voice.prod.voo.effortel.com"
-        assert value(ans, dictionary, "CC-Request-Type") == value(req, dictionary, "CC-Request-Type")
-        assert value(ans, dictionary, "CC-Request-Number") == value(req, dictionary, "CC-Request-Number")
+        assert value(ans, dictionary, "CC-Request-Type") == value(
+            req, dictionary, "CC-Request-Type"
+        )
+        assert value(ans, dictionary, "CC-Request-Number") == value(
+            req, dictionary, "CC-Request-Number"
+        )
         assert parse_message(encode_message(ans), dictionary.is_grouped).error is None
     # the vendor AVP keeps the trace's flags: vendor 3902, M bit clear
     lang = find(ini, dictionary, "Prefered-Language")
+    assert lang is not None
     assert (lang.vendor_id, lang.flags & 0x40) == (3902, 0)
     # TERMINATE keeps the real OCS's fixed timestamp
     assert value(term, dictionary, "Event-Timestamp").startswith("1999-11-30")
@@ -100,7 +145,7 @@ def test_answers_follow_the_trace_layout_per_request_type(dictionary, tmp_path):
 
 def test_session_requests_and_logging(dictionary, tmp_path):
     reqs = [ccr(dictionary, 1, 0), ccr(dictionary, 2, 1), ccr(dictionary, 3, 2)]
-    ocs, answers = asyncio.run(exchange(dictionary, tmp_path, reqs))
+    ocs, _answers = asyncio.run(exchange(dictionary, tmp_path, reqs))
 
     assert ocs.stats["requests"] == 3
     assert ocs.stats["by_request_type"] == {"1": 1, "2": 1, "3": 1}
@@ -113,8 +158,9 @@ def test_session_requests_and_logging(dictionary, tmp_path):
 
 
 def test_result_code_and_timestamp_offset(dictionary, tmp_path):
-    cfg = OcsConfig(listen_host="127.0.0.1", listen_port=0, result_code=4012,
-                    event_timestamp_offset=3600)
+    cfg = OcsConfig(
+        listen_host="127.0.0.1", listen_port=0, result_code=4012, event_timestamp_offset=3600
+    )
     before = time.time()
     _, [ans] = asyncio.run(exchange(dictionary, tmp_path, [ccr(dictionary)], cfg))
     assert value(ans, dictionary, "Result-Code") == 4012
@@ -129,15 +175,56 @@ def test_request_type_without_template_gets_5012(dictionary, tmp_path):
 
 
 def test_other_commands_get_3001_with_error_bit(dictionary, tmp_path):
-    asr = build(dictionary, 274, 4, [
-        avp("Session-Id", "x;1"), avp("Origin-Host", MEDIATION.origin_host),
-        avp("Origin-Realm", MEDIATION.origin_realm),
-        avp("Destination-Realm", "voice.prod.voo.effortel.com"),
-        avp("Destination-Host", "prod1.voice.voo.effortel.com"),
-        avp("Auth-Application-Id", 4)], request=True)
+    asr = build(
+        dictionary,
+        274,
+        4,
+        [
+            avp("Session-Id", "x;1"),
+            avp("Origin-Host", MEDIATION.origin_host),
+            avp("Origin-Realm", MEDIATION.origin_realm),
+            avp("Destination-Realm", "voice.prod.voo.effortel.com"),
+            avp("Destination-Host", "prod1.voice.voo.effortel.com"),
+            avp("Auth-Application-Id", 4),
+        ],
+        request=True,
+    )
     _, [ans] = asyncio.run(exchange(dictionary, tmp_path, [asr]))
     assert value(ans, dictionary, "Result-Code") == 3001
     assert ans.flags & 0x20
+
+
+def test_connects_out_and_answers_ccrs_on_that_connection(dictionary, tmp_path):
+    async def run():
+        connected: asyncio.Queue = asyncio.Queue()
+        mediation = await serve(
+            "127.0.0.1", 0, dictionary, MEDIATION, on_connect=connected.put_nowait
+        )
+        port = mediation.sockets[0].getsockname()[1]
+        cfg = OcsConfig(
+            listen_host="127.0.0.1",
+            listen_port=0,
+            connect=[f"127.0.0.1:{port}"],
+            reconnect_interval=0.1,
+        )
+        ocs = Ocs(cfg, dictionary, tmp_path, echo=lambda *_: None)
+        await ocs.start()
+        try:
+            peer = await asyncio.wait_for(connected.get(), 2)
+            ans = await peer.request(ccr(dictionary), 2)
+            # drop the link: the emulator reconnects by itself
+            await peer.close()
+            again = await asyncio.wait_for(connected.get(), 2)
+            return peer.remote_host, ans, again
+        finally:
+            await ocs.stop()
+            mediation.close()
+
+    host, ans, again = asyncio.run(run())
+    assert host == "prod1.voice.voo.effortel.com"
+    assert value(ans, dictionary, "Result-Code") == 2001
+    assert names(ans, dictionary) == INITIAL_LAYOUT
+    assert again is not None
 
 
 def test_config_rejects_unknown_keys(tmp_path):

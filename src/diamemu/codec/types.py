@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import ipaddress
 import struct
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 NTP_UNIX_OFFSET = 2208988800  # seconds between 1900-01-01 and 1970-01-01
 
@@ -34,7 +34,7 @@ def decode_value(kind: str, data: bytes):
         if len(data) != 4:
             raise ValueError(f"time needs 4 bytes, got {len(data)}")
         unix = int.from_bytes(data, "big") - NTP_UNIX_OFFSET
-        return datetime.fromtimestamp(unix, tz=timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+        return datetime.fromtimestamp(unix, tz=UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
     if kind == "address":
         if len(data) < 2:
             raise ValueError("address too short")
@@ -62,7 +62,7 @@ def encode_value(kind: str, value) -> bytes:
         return bytes.fromhex(value)
     if kind == "time":
         if isinstance(value, str):
-            parsed = datetime.strptime(value, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc)
+            parsed = datetime.strptime(value, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=UTC)
             value = int(parsed.timestamp()) + NTP_UNIX_OFFSET
         return struct.pack(">I", value)
     if kind == "address":

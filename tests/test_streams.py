@@ -109,8 +109,10 @@ def tcp_packet(ident=0x1234, flags_frag=0x4000, trailer=b""):
 def test_ip_identification_is_not_read_as_fragment_field():
     # Regression: a non-zero IP ID made nearly every packet look like a fragment.
     seg = parse_packet(tcp_packet(ident=0xFFFF))
+    assert seg is not None
     assert seg.proto == PROTO_TCP and seg.seq == 7 and seg.payload == msg()
 
 
 def test_ethernet_padding_is_trimmed():
-    assert parse_packet(tcp_packet(trailer=b"\0" * 6)).payload == msg()
+    seg = parse_packet(tcp_packet(trailer=b"\0" * 6))
+    assert seg is not None and seg.payload == msg()

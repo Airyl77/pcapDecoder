@@ -10,12 +10,12 @@ from collections import Counter, defaultdict
 from pathlib import Path
 
 import pytest
+from tshark_pdml import TsharkAvp, TsharkMessage, dissect
 
 from diamemu.codec import AVP_VENDOR, FLAG_REQUEST, Message, encode_message
 from diamemu.decode import decode_pcap
 from diamemu.dictionary import Dictionary, default_dictionary_path
 from diamemu.jsonio import dict_to_message
-from tshark_pdml import TsharkAvp, TsharkMessage, dissect
 
 pytestmark = [
     pytest.mark.tshark,
@@ -102,11 +102,28 @@ def test_headers_match(capture, dictionary):
     for doc, t in pair_by_frame(docs, theirs):
         h = doc["header"]
         msg = dict_to_message(doc, dictionary)
-        got = (msg.version, msg.flags, len(encode_message(msg)), h["command_code"],
-               h["application_id"], h["hop_by_hop"], h["end_to_end"], doc["meta"]["src"],
-               doc["meta"]["dst"])
-        want = (t.version, t.flags, t.length, t.command_code, t.application_id, t.hop_by_hop,
-                t.end_to_end, t.src, t.dst)
+        got = (
+            msg.version,
+            msg.flags,
+            len(encode_message(msg)),
+            h["command_code"],
+            h["application_id"],
+            h["hop_by_hop"],
+            h["end_to_end"],
+            doc["meta"]["src"],
+            doc["meta"]["dst"],
+        )
+        want = (
+            t.version,
+            t.flags,
+            t.length,
+            t.command_code,
+            t.application_id,
+            t.hop_by_hop,
+            t.end_to_end,
+            t.src,
+            t.dst,
+        )
         if got != want:
             problems.append(f"header | frame {t.frame}: ours {got} tshark {want}")
     assert_clean(problems)
@@ -128,7 +145,7 @@ def compare_structure(ours: dict, t: TsharkAvp, path: str, problems: list[str]) 
     if len(children) != len(t.children):
         problems.append(f"children | {path}: ours {len(children)} tshark {len(t.children)}")
         return
-    for c, tc in zip(children, t.children):
+    for c, tc in zip(children, t.children, strict=True):
         compare_structure(c, tc, path, problems)
 
 
@@ -138,9 +155,11 @@ def test_avp_trees_match(capture):
     for doc, t in pair_by_frame(docs, theirs):
         name = doc["header"]["command_name"]
         if len(doc["avps"]) != len(t.avps):
-            problems.append(f"count | frame {t.frame}: ours {len(doc['avps'])} tshark {len(t.avps)}")
+            problems.append(
+                f"count | frame {t.frame}: ours {len(doc['avps'])} tshark {len(t.avps)}"
+            )
             continue
-        for ours, theirs_avp in zip(doc["avps"], t.avps):
+        for ours, theirs_avp in zip(doc["avps"], t.avps, strict=True):
             compare_structure(ours, theirs_avp, name, problems)
     assert_clean(problems)
 
@@ -150,7 +169,7 @@ def test_avp_bytes_match(capture, dictionary):
     problems = []
     for doc, t in pair_by_frame(docs, theirs):
         msg = dict_to_message(doc, dictionary)
-        for avp, theirs_avp in zip(msg.avps, t.avps):
+        for avp, theirs_avp in zip(msg.avps, t.avps, strict=False):
             wire = encode_message(Message(0, 0, avps=[avp]))[20:]
             size = theirs_avp.length * 2
             if wire.hex()[:size] != theirs_avp.raw[:size]:
@@ -185,7 +204,7 @@ def compare_value(ours: dict, t: TsharkAvp, kind: str, path: str, problems: list
 
 def walk_values(ours: dict, t: TsharkAvp, dictionary, path: str, problems: list[str]) -> None:
     path = f"{path}/{ours.get('name', ours['code'])}"
-    for c, tc in zip(ours.get("children", []), t.children):
+    for c, tc in zip(ours.get("children", []), t.children, strict=False):
         walk_values(c, tc, dictionary, path, problems)
     if "value" not in ours:
         return
@@ -198,14 +217,14 @@ def test_values_match(capture, dictionary):
     _, docs, theirs = capture
     problems = []
     for doc, t in pair_by_frame(docs, theirs):
-        for ours, theirs_avp in zip(doc["avps"], t.avps):
+        for ours, theirs_avp in zip(doc["avps"], t.avps, strict=False):
             walk_values(ours, theirs_avp, dictionary, doc["header"]["command_name"], problems)
     assert_clean(problems)
 
 
 def walk_enums(ours: dict, t: TsharkAvp, path: str, problems: list[str]) -> None:
     path = f"{path}/{ours.get('name', ours['code'])}"
-    for c, tc in zip(ours.get("children", []), t.children):
+    for c, tc in zip(ours.get("children", []), t.children, strict=False):
         walk_enums(c, tc, path, problems)
     if ours.get("type") != "Enumerated" or "value" not in ours:
         return
@@ -220,7 +239,7 @@ def test_enum_labels_match(capture):
     _, docs, theirs = capture
     problems = []
     for doc, t in pair_by_frame(docs, theirs):
-        for ours, theirs_avp in zip(doc["avps"], t.avps):
+        for ours, theirs_avp in zip(doc["avps"], t.avps, strict=False):
             walk_enums(ours, theirs_avp, doc["header"]["command_name"], problems)
     assert_clean(problems)
 
@@ -235,5 +254,5 @@ def test_command_direction_matches(capture):
 def test_installed_wireshark_dictionary_loads():
     installed = Dictionary.load(INSTALLED_DICTIONARY)
     assert installed.missing_files == []
-    assert installed.avp(416).name == "CC-Request-Type"
-    assert installed.avp(873, 10415).name == "Service-Information"
+    assert getattr(installed.avp(416), "name", None) == "CC-Request-Type"
+    assert getattr(installed.avp(873, 10415), "name", None) == "Service-Information"

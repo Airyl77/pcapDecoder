@@ -8,12 +8,13 @@ Identifier.
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import logging
 import random
 import socket
 import time
+from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass, field
-from typing import Awaitable, Callable
 
 from .codec import FLAG_ERROR, FLAG_REQUEST, Message, encode_message, parse_message
 from .codec.wire import HEADER_LEN
@@ -102,7 +103,7 @@ class Peer:
         finally:
             self._pending.pop(msg.hop_by_hop, None)
 
-    def answer(self, req: Message, code: int, avps: list[dict] = ()) -> Message:
+    def answer(self, req: Message, code: int, avps: Sequence[dict] = ()) -> Message:
         """An answer to req carrying Session-Id (if any), Result-Code and our identity."""
         out = []
         session = value(req, self.dictionary, "Session-Id")
@@ -139,8 +140,9 @@ class Peer:
         return self.writer.get_extra_info("sockname")[0]
 
     async def capabilities_exchange(self, timeout: float = 5.0) -> None:
-        cer = build(self.dictionary, CMD_CAPABILITIES_EXCHANGE, 0, self._capabilities_avps(),
-                    request=True)
+        cer = build(
+            self.dictionary, CMD_CAPABILITIES_EXCHANGE, 0, self._capabilities_avps(), request=True
+        )
         cea = self.cea = await self.request(cer, timeout)
         code = result_code(cea, self.dictionary)
         if code != RESULT_SUCCESS:
@@ -149,10 +151,9 @@ class Peer:
 
     def _offered_applications(self, cer: Message) -> set[int]:
         codes = {
-            self.dictionary.avp_by_name(n).code
-            for n in ("Auth-Application-Id", "Acct-Application-Id")
+            self.dictionary.require(n).code for n in ("Auth-Application-Id", "Acct-Application-Id")
         }
-        vsai = self.dictionary.avp_by_name("Vendor-Specific-Application-Id").code
+        vsai = self.dictionary.require("Vendor-Specific-Application-Id").code
         offered = set()
         for a in cer.avps:
             for leaf in a.children if a.code == vsai and a.children else [a]:
@@ -167,8 +168,13 @@ class Peer:
         common = bool(offered & ours) or RELAY_APPLICATION in offered | ours
         code = RESULT_SUCCESS if common else RESULT_NO_COMMON_APPLICATION
         ans = self.answer(cer, code)
-        ans.avps += build(self.dictionary, CMD_CAPABILITIES_EXCHANGE, 0,
-                          self._capabilities_avps()[2:], request=False).avps
+        ans.avps += build(
+            self.dictionary,
+            CMD_CAPABILITIES_EXCHANGE,
+            0,
+            self._capabilities_avps()[2:],
+            request=False,
+        ).avps
         return ans
 
     async def _handle_request(self, req: Message) -> None:
@@ -228,13 +234,19 @@ class Peer:
             await asyncio.sleep(interval / 2)
             if time.monotonic() - self._last_rx < interval:
                 continue
-            dwr = build(self.dictionary, CMD_DEVICE_WATCHDOG, 0, [
-                avp("Origin-Host", self.identity.origin_host),
-                avp("Origin-Realm", self.identity.origin_realm),
-            ], request=True)
+            dwr = build(
+                self.dictionary,
+                CMD_DEVICE_WATCHDOG,
+                0,
+                [
+                    avp("Origin-Host", self.identity.origin_host),
+                    avp("Origin-Realm", self.identity.origin_realm),
+                ],
+                request=True,
+            )
             try:
                 await self.request(dwr, interval)
-            except (asyncio.TimeoutError, ConnectionError):
+            except (TimeoutError, ConnectionError):
                 log.warning("watchdog to %s failed, closing", self.remote_host)
                 await self._shutdown()
 
@@ -242,15 +254,19 @@ class Peer:
         """Disconnect politely with DPR, then close."""
         if self.closed.is_set():
             return
-        dpr = build(self.dictionary, CMD_DISCONNECT_PEER, 0, [
-            avp("Origin-Host", self.identity.origin_host),
-            avp("Origin-Realm", self.identity.origin_realm),
-            avp("Disconnect-Cause", DISCONNECT_CAUSE_REBOOTING),
-        ], request=True)
-        try:
+        dpr = build(
+            self.dictionary,
+            CMD_DISCONNECT_PEER,
+            0,
+            [
+                avp("Origin-Host", self.identity.origin_host),
+                avp("Origin-Realm", self.identity.origin_realm),
+                avp("Disconnect-Cause", DISCONNECT_CAUSE_REBOOTING),
+            ],
+            request=True,
+        )
+        with contextlib.suppress(TimeoutError, ConnectionError):
             await self.request(dpr, timeout)
-        except (asyncio.TimeoutError, ConnectionError):
-            pass
         await self._shutdown()
 
     async def _shutdown(self) -> None:
@@ -261,10 +277,8 @@ class Peer:
             if not future.done():
                 future.set_exception(ConnectionError("peer connection closed"))
         self.writer.close()
-        try:
+        with contextlib.suppress(ConnectionError, OSError):
             await self.writer.wait_closed()
-        except (ConnectionError, OSError):
-            pass
 
 
 async def connect(
@@ -284,23 +298,23 @@ async def connect(
     reusable so a quick reconnect isn't refused while the old one is in TIME_WAIT.
     """
     try:
-        reader, writer = await asyncio.wait_for(
-            _open(host, port, local_host, local_port), timeout)
-    except asyncio.TimeoutError:
-        raise asyncio.TimeoutError(
-            f"TCP connect to {host}:{port} got no answer within {timeout:g}s") from None
+        reader, writer = await asyncio.wait_for(_open(host, port, local_host, local_port), timeout)
+    except TimeoutError:
+        raise TimeoutError(
+            f"TCP connect to {host}:{port} got no answer within {timeout:g}s"
+        ) from None
     peer = Peer(reader, writer, dictionary, identity, handler)
     peer._spawn(peer.serve())
     try:
         await peer.capabilities_exchange(timeout)
-    except asyncio.TimeoutError:
+    except TimeoutError:
         await peer._shutdown()
-        raise asyncio.TimeoutError(
-            f"TCP connected, but no CEA within {timeout:g}s after our CER") from None
+        raise TimeoutError(f"TCP connected, but no CEA within {timeout:g}s after our CER") from None
     except ConnectionError as exc:
         await peer._shutdown()
-        raise ConnectionError(f"TCP connected, but the peer closed it after our CER "
-                              f"({exc})") from None
+        raise ConnectionError(
+            f"TCP connected, but the peer closed it after our CER ({exc})"
+        ) from None
     except BaseException:
         await peer._shutdown()
         raise
@@ -311,8 +325,9 @@ async def connect(
 async def _open(host: str, port: int, local_host: str, local_port: int):
     if not local_host and not local_port:
         return await asyncio.open_connection(host, port)
-    family, kind, proto, _, addr = (await asyncio.get_running_loop().getaddrinfo(
-        host, port, type=socket.SOCK_STREAM))[0]
+    family, kind, proto, _, addr = (
+        await asyncio.get_running_loop().getaddrinfo(host, port, type=socket.SOCK_STREAM)
+    )[0]
     sock = socket.socket(family, kind, proto)
     try:
         sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
@@ -332,7 +347,7 @@ async def serve(
     identity: Identity,
     handler: Handler | None = None,
     on_connect: Callable[[Peer], None] | None = None,
-) -> asyncio.AbstractServer:
+) -> asyncio.Server:
     """Listen for peers; each connection gets its own Peer."""
 
     async def accept(reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:

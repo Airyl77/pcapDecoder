@@ -21,12 +21,12 @@ MAX_ORPHAN_BYTES = 1 << 20  # per direction
 def valid_header(buf: bytes | bytearray, off: int = 0) -> bool:
     if len(buf) - off < 20 or buf[off] != 1:
         return False
-    length = int.from_bytes(buf[off + 1:off + 4], "big")
+    length = int.from_bytes(buf[off + 1 : off + 4], "big")
     return 20 <= length <= MAX_MESSAGE and length % 4 == 0 and not buf[off + 4] & 0x0F
 
 
 def _msg_len(buf: bytes | bytearray, off: int = 0) -> int:
-    return int.from_bytes(buf[off + 1:off + 4], "big")
+    return int.from_bytes(buf[off + 1 : off + 4], "big")
 
 
 def salvage(buf: bytes) -> tuple[list[bytes], int]:
@@ -112,7 +112,7 @@ class TcpStream:
             length = _msg_len(buf, off)
             if length > len(buf) - off:
                 break
-            msg = bytes(buf[off:off + length])
+            msg = bytes(buf[off : off + length])
             # A retransmission may be cut differently from the original, which
             # the segment check misses.
             msg_seq = (start + off) % SEQ_MOD

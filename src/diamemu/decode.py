@@ -4,9 +4,9 @@ from __future__ import annotations
 
 import json
 from collections import Counter, defaultdict
-from datetime import datetime, timezone
+from collections.abc import Collection
+from datetime import UTC, datetime
 from pathlib import Path
-from typing import Collection
 
 from .codec import encode_message, parse_message
 from .dictionary import Dictionary
@@ -20,7 +20,7 @@ def _meta(seq: int, raw) -> dict:
         "seq": seq,
         "frame": raw.frame,
         "ts": raw.ts,
-        "time": datetime.fromtimestamp(raw.ts, tz=timezone.utc).isoformat(),
+        "time": datetime.fromtimestamp(raw.ts, tz=UTC).isoformat(),
         "transport": raw.transport,
         "src": raw.src,
         "dst": raw.dst,
@@ -40,11 +40,11 @@ def _pair(requests: dict, answers: dict) -> dict:
     pairs, unanswered, unmatched = [], [], []
     for key in requests.keys() | answers.keys():
         reqs, ans = requests.get(key, []), answers.get(key, [])
-        for (req_seq, req_ts), (ans_seq, ans_ts) in zip(reqs, ans):
+        for (req_seq, req_ts), (ans_seq, ans_ts) in zip(reqs, ans, strict=False):
             latency = round((ans_ts - req_ts) * 1000, 3)
             pairs.append({"request": req_seq, "answer": ans_seq, "latency_ms": latency})
-        unanswered += [s for s, _ in reqs[len(ans):]]
-        unmatched += [s for s, _ in ans[len(reqs):]]
+        unanswered += [s for s, _ in reqs[len(ans) :]]
+        unmatched += [s for s, _ in ans[len(reqs) :]]
     pairs.sort(key=lambda p: p["request"])
     return {
         "pairs": pairs,

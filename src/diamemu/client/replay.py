@@ -15,7 +15,7 @@ import json
 import logging
 import time
 from dataclasses import dataclass, field
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 
 from ..dictionary import Dictionary
@@ -126,8 +126,12 @@ def select_sessions(cfg: ReplayConfig) -> tuple[list[Session], dict]:
                 if not _selected(doc, cfg):
                     continue
                 h = doc["header"]
-                key = (_top(doc, "Session-Id"), _top(doc, "CC-Request-Number"),
-                       h["hop_by_hop"], h["end_to_end"])
+                key = (
+                    _top(doc, "Session-Id"),
+                    _top(doc, "CC-Request-Number"),
+                    h["hop_by_hop"],
+                    h["end_to_end"],
+                )
                 if key in seen:
                     stats["copies_dropped"] += 1
                     continue
@@ -150,7 +154,7 @@ def select_sessions(cfg: ReplayConfig) -> tuple[list[Session], dict]:
             continue
         sessions.append(s)
     if cfg.limit_sessions:
-        sessions = sessions[:cfg.limit_sessions]
+        sessions = sessions[: cfg.limit_sessions]
     if cfg.limit_requests:
         budget = cfg.limit_requests
         kept = []
@@ -189,18 +193,24 @@ def _map_numbers(avps: list[dict], mapping: dict[str, str]) -> None:
     for a in avps:
         if "children" in a:
             _map_numbers(a["children"], mapping)
-        elif (isinstance(a.get("value"), str) and a.get("type") in _TEXT_TYPES
-              and a.get("encoding") != "octets"):
+        elif (
+            isinstance(a.get("value"), str)
+            and a.get("type") in _TEXT_TYPES
+            and a.get("encoding") != "octets"
+        ):
             for old, new in mapping.items():
                 a["value"] = a["value"].replace(old, new)
 
 
 def _now_iso() -> str:
-    return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    return datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
 def rewrite(
-    doc: dict, cfg: ReplayConfig, identity: Identity, session_id: str,
+    doc: dict,
+    cfg: ReplayConfig,
+    identity: Identity,
+    session_id: str,
     learned_host: str | None = None,
 ) -> dict:
     """The request as it will be sent. Identifiers are assigned by the peer."""
@@ -250,19 +260,25 @@ class Link:
             for attempt in range(self.cfg.connect_retries + 1):
                 try:
                     self._peer = await connect(
-                        self.cfg.target_host, self.cfg.target_port, self.dictionary,
-                        self.identity, timeout=self.cfg.timeout,
-                        local_host=self.cfg.local_host, local_port=self.cfg.local_port,
+                        self.cfg.target_host,
+                        self.cfg.target_port,
+                        self.dictionary,
+                        self.identity,
+                        timeout=self.cfg.timeout,
+                        local_host=self.cfg.local_host,
+                        local_port=self.cfg.local_port,
                     )
                     self.connects += 1
                     return self._peer
-                except (OSError, asyncio.TimeoutError) as exc:
+                except (TimeoutError, OSError) as exc:
                     if attempt == self.cfg.connect_retries:
-                        raise ConnectionError(f"cannot connect as {self.identity.origin_host}: "
-                                              f"{exc}") from exc
+                        raise ConnectionError(
+                            f"cannot connect as {self.identity.origin_host}: {exc}"
+                        ) from exc
                     log.warning("connect failed (%s), retrying in %.0fs", exc, delay)
                     await asyncio.sleep(delay)
                     delay *= 2
+            raise AssertionError("unreachable: the last attempt returns or raises")
 
     async def close(self) -> None:
         if self._peer is not None:
@@ -273,7 +289,7 @@ def _percentile(values: list[float], p: float) -> float | None:
     if not values:
         return None
     values = sorted(values)
-    return values[min(len(values) - 1, int(round(p / 100 * (len(values) - 1))))]
+    return values[min(len(values) - 1, round(p / 100 * (len(values) - 1)))]
 
 
 async def replay(
@@ -285,18 +301,18 @@ async def replay(
         if len(hosts) > 1:
             raise ValueError(
                 f"local_port {cfg.local_port} allows one connection, but the sessions need "
-                f"{len(hosts)} ({', '.join(sorted(hosts))}); set origin_host to one of them")
+                f"{len(hosts)} ({', '.join(sorted(hosts))}); set origin_host to one of them"
+            )
 
     outdir = Path(outdir)
     outdir.mkdir(parents=True, exist_ok=True)
     run_tag = int(time.time())
     links: dict[str, Link] = {}
     results: list[dict] = []
-    answers_out = open(outdir / "answers.jsonl", "w", encoding="utf-8")
+    # kept open for the whole run; closed in the finally block below
+    answers_out = open(outdir / "answers.jsonl", "w", encoding="utf-8")  # noqa: SIM115, ASYNC230
 
-    all_requests = sorted(
-        (doc["meta"]["ts"], id(doc)) for s in sessions for doc in s.requests
-    )
+    all_requests = sorted((doc["meta"]["ts"], id(doc)) for s in sessions for doc in s.requests)
     order = {key: i for i, (_, key) in enumerate(all_requests)}
     t0 = all_requests[0][0] if all_requests else 0.0
 
@@ -338,7 +354,7 @@ async def replay(
             try:
                 peer = await link.peer()
                 ans = await peer.request(msg, cfg.timeout)
-            except asyncio.TimeoutError:
+            except TimeoutError:
                 row["error"] = "timeout"
             except ConnectionError as exc:
                 row["error"] = f"connection: {exc}"
@@ -347,10 +363,15 @@ async def replay(
                 row["result_code"] = result_code(ans, dictionary)
                 learned_host = value(ans, dictionary, "Origin-Host") or learned_host
                 row["hop_by_hop"] = msg.hop_by_hop
-                doc_out = message_to_dict(ans, dictionary, {
-                    "seq": doc["meta"]["seq"], "session_id": new_id,
-                    "ts": time.time(),
-                })
+                doc_out = message_to_dict(
+                    ans,
+                    dictionary,
+                    {
+                        "seq": doc["meta"]["seq"],
+                        "session_id": new_id,
+                        "ts": time.time(),
+                    },
+                )
                 answers_out.write(json.dumps(doc_out, ensure_ascii=False) + "\n")
                 if row["result_code"] not in cfg.success_codes:
                     row["error"] = f"Result-Code {row['result_code']}"
@@ -371,7 +392,7 @@ async def replay(
         answers_out.close()
 
     results.sort(key=lambda r: r["seq"])
-    with open(outdir / "results.jsonl", "w", encoding="utf-8") as f:
+    with open(outdir / "results.jsonl", "w", encoding="utf-8") as f:  # noqa: ASYNC230 (once, at the end)
         for row in results:
             f.write(json.dumps(row, ensure_ascii=False) + "\n")
 
@@ -389,12 +410,13 @@ async def replay(
         "connection_errors": sum(1 for r in results if r.get("error", "").startswith("conn")),
         "skipped": sum(1 for r in results if r.get("error", "").startswith("skipped")),
         "by_result_code": codes,
-        "latency_ms": {p: _percentile(latencies, q)
-                       for p, q in (("p50", 50), ("p95", 95), ("p99", 99), ("max", 100))},
+        "latency_ms": {
+            p: _percentile(latencies, q)
+            for p, q in (("p50", 50), ("p95", 95), ("p99", 99), ("max", 100))
+        },
         "duration_s": round(loop.time() - start, 3),
         "connections": {host: link.connects for host, link in links.items()},
     }
     summary["failed"] = summary["requests"] - summary["succeeded"]
     (outdir / "summary.json").write_text(json.dumps(summary, indent=2), encoding="utf-8")
     return summary
-

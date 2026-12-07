@@ -2,8 +2,8 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import dataclass, field
-from typing import Callable
 
 HEADER_LEN = 20
 
@@ -29,7 +29,7 @@ class Avp:
     flags: int = 0
     vendor_id: int | None = None
     data: bytes = b""
-    children: list["Avp"] | None = None
+    children: list[Avp] | None = None
     error: str | None = None  # set when a grouped AVP's payload would not parse
 
 
@@ -57,17 +57,17 @@ def _parse_avps(buf: bytes, is_grouped: IsGrouped) -> tuple[list[Avp], int, str 
     while off < len(buf):
         if len(buf) - off < 8:
             return avps, off, f"{len(buf) - off} stray bytes after last AVP"
-        code = int.from_bytes(buf[off:off + 4], "big")
+        code = int.from_bytes(buf[off : off + 4], "big")
         flags = buf[off + 4]
-        length = int.from_bytes(buf[off + 5:off + 8], "big")
+        length = int.from_bytes(buf[off + 5 : off + 8], "big")
         hdr = 12 if flags & AVP_VENDOR else 8
         if length < hdr or off + length > len(buf):
             return avps, off, f"AVP {code} has bad length {length}"
-        vendor = int.from_bytes(buf[off + 8:off + 12], "big") if flags & AVP_VENDOR else None
-        data = bytes(buf[off + hdr:off + length])
+        vendor = int.from_bytes(buf[off + 8 : off + 12], "big") if flags & AVP_VENDOR else None
+        data = bytes(buf[off + hdr : off + length])
         avp = Avp(code=code, flags=flags, vendor_id=vendor, data=data)
         if is_grouped(code, vendor or 0):
-            children, used, err = _parse_avps(data, is_grouped)
+            children, _used, err = _parse_avps(data, is_grouped)
             if err is None:
                 avp.children = children
             else:

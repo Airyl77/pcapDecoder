@@ -1,10 +1,11 @@
 {
   "listen_host": "0.0.0.0",
-  "listen_port": 3870,
-  "origin_host": "prod1.voice.voo.effortel.com",
-  "origin_realm": "voice.prod.voo.effortel.com",
+  "listen_port": 3868,
+  "origin_host": "dtr1.comverse.com",
+  "origin_realm": "comverse.com",
   "host_ip": "auto",
   "templates": "configs/ocs_templates/voo.json",
   "result_code": 2001,
-  "event_timestamp_offset": 3600
+  "event_timestamp_offset": 3600,
+  "connect": ["16.0.0.30:3878"]
 }

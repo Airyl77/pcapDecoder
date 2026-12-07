@@ -4,7 +4,7 @@ Tests a Diameter mediation application by emulating both of its neighbours: the 
 
 ```
  operator emulator          mediation app            OCS emulator
- (diamemu replay)   ──CCR──▶  (under test)  ──CCR──▶  (stage 3, planned)
+ (diamemu replay)   ──CCR──▶  (under test)  ──CCR──▶  (diamemu ocs)
                    ◀──CCA──                 ◀──CCA──
 ```
 
@@ -12,18 +12,18 @@ Tests a Diameter mediation application by emulating both of its neighbours: the 
 |---|---|---|
 | 1. Decode pcap → JSON, checked against the Wireshark dictionary | `diamemu decode` | done |
 | 2. Replay operator requests to the mediation app | `diamemu replay`, `diamemu probe` | done |
-| 3. OCS emulator: receive, validate and answer | — | planned |
+| 3. OCS emulator: receive, validate and answer | `diamemu ocs` | done |
 
 Pure Python 3.11+ with no runtime dependencies. Supports Gy/Ro (Auth-Application-Id 4); the engine is dictionary-driven, so other applications only need dictionary entries.
 
 ## Setup
 
 ```bash
-python3 -m venv .venv
-.venv/bin/pip install -e '.[test]'      # add ,yaml for YAML configs
+uv sync            # creates .venv with diamemu and the dev tools (pytest, ruff, ty, PyYAML)
+uv run diamemu --help
 ```
 
-Without installing, run it as `PYTHONPATH=src python -m diamemu.cli ...`.
+Without uv: `python3 -m venv .venv && .venv/bin/pip install -e '.[test,yaml]'`.
 
 Optional: install `tshark` (Wireshark 4.x) to run the decoder comparison tests.
 
@@ -133,6 +133,46 @@ Unknown keys are rejected. Two configs are included:
 - `configs/operator_voice_voo.json` replays to a local peer.
 - `configs/mediation_lab.json` targets the lab mediation app at 16.0.0.30:3875. It connects from source port 3869 as `mul-rhino1-prod.rhino.osg`.
 
+## 3. OCS emulator
+
+```bash
+diamemu ocs -c configs/ocs_lab.json -o results/ocs_lab
+diamemu ocs --listen 0.0.0.0:3868 --connect 16.0.0.30:3878 --origin-host dtr1.comverse.com --origin-realm comverse.com
+```
+
+The emulator stands in for the OCS:
+
+- **Connections:**
+  - It listens for the mediation app's connections and also connects out to each `connect` target. It reconnects every `reconnect_interval` seconds if a connection drops.
+  - CER/CEA, DWR/DWA and DPR/DPA are handled automatically. CCRs are answered the same way on both kinds of connection.
+- **Answers:**
+  - Each CCA is built from a template for the request's CC-Request-Type, in `configs/ocs_templates/voo.json`. The templates come from real OCS answers in the VOICE_VOO captures, so the answers have the same AVPs in the same order with the same flags. For example, INITIAL is granted 1 s, UPDATE 300 s, and TERMINATE carries no MSCC.
+  - Placeholders in the templates (`$session_id`, `$origin_host`, `$origin_realm`, `$cc_request_type`, `$cc_request_number`, `$result_code`, `$now`) are filled for each request.
+  - A request type with no template gets 5012. Commands other than CCR get 3001 with the E bit set.
+- **Logging:** every received and sent message is written to `messages.jsonl` in the JSON format above, together with the dictionary findings for each request. Each CCR also prints one console line. Ctrl-C prints statistics.
+
+| Key | Default | Meaning |
+|---|---|---|
+| `listen_host`, `listen_port` | `0.0.0.0`, `3870` | where to accept connections |
+| `connect` | `[]` | `host:port` peers to connect to |
+| `connect_local_port` | `0` (any) | fixed source port for outgoing connections |
+| `reconnect_interval` | `10.0` | seconds between connection attempts |
+| `origin_host`, `origin_realm` | `prod1.voice.voo.effortel.com`, `voice.prod.voo.effortel.com` | our identity in CER/CEA and in CCAs |
+| `host_ip`, `product_name`, `vendor_id` | `auto`, `diamemu-ocs`, `0` | CER/CEA values |
+| `templates` | `configs/ocs_templates/voo.json` | CCA templates |
+| `result_code` | `2001` | fills `$result_code` |
+| `event_timestamp_offset` | `0` | seconds added to `$now` (the real OCS sends local time: use `3600`) |
+
+`configs/ocs_lab.json` is the lab setup: identity `dtr1.comverse.com` / `comverse.com`, listening on 3868 and connecting to the mediation app at 16.0.0.30:3878. Before you send traffic, check that the app reports the peer as OPEN.
+
+A full lab run uses two terminals:
+
+```bash
+diamemu ocs -c configs/ocs_lab.json -o results/ocs_lab                       # terminal 1
+diamemu replay -c configs/mediation_lab.json --limit-sessions 1 --asap \
+    --msisdn 32471679969=32492003005 -o results/run1                         # terminal 2
+```
+
 ## Dictionaries
 
 `dictionaries/wireshark/` holds the Wireshark Diameter XML dictionaries. `dictionary.xml` and `dictionary.dtd` are local versions with custom operator AVPs; keep them when refreshing the other files from upstream Wireshark. Use another dictionary with `--dictionary path/to/dictionary.xml` or the `DIAMEMU_DICT_DIR` environment variable.
@@ -140,12 +180,14 @@ Unknown keys are rejected. Two configs are included:
 ## Tests
 
 ```bash
-.venv/bin/python -m pytest                     # everything
-.venv/bin/python -m pytest -m "not tshark"     # skip the tshark comparison
+uv run pytest                     # everything
+uv run pytest -m "not tshark"     # skip the tshark comparison
+uv run ruff check && uv run ruff format --check   # lint and formatting
+uv run ty check                   # type checking
 ```
 
 - **Codec, dictionary and JSON:** unit tests for the codec, the dictionary loader and the JSON round-trip.
 - **TCP reassembly:** tests built from crafted segments.
-- **Replay:** run against an in-process fake OCS.
+- **Replay and OCS emulator:** run against in-process peers. The OCS tests check the answer layout for each request type, logging, the error answers and the outgoing connection with reconnect.
 - **Sample captures:** exact counts are checked for the captures in `pcap samples/`. These tests are skipped when the files are absent; the captures aren't in git because they contain subscriber data.
 - **tshark comparison:** every decoded message is compared with tshark, AVP by AVP: values, flags, enums and bytes. These tests are skipped when tshark isn't installed.

@@ -3,9 +3,9 @@
 from __future__ import annotations
 
 import struct
+from collections.abc import Iterator
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Iterator
 
 _PCAP_MAGIC = {
     b"\xa1\xb2\xc3\xd4": (">", 1e-6),
@@ -43,7 +43,7 @@ def _read_pcap(data: bytes) -> Iterator[Packet]:
         sec, sub, incl, orig = record.unpack_from(data, off)
         off += record.size
         number += 1
-        yield Packet(number, sec + sub * frac, linktype, data[off:off + incl], incl < orig)
+        yield Packet(number, sec + sub * frac, linktype, data[off : off + incl], incl < orig)
         off += incl
 
 
@@ -55,7 +55,7 @@ def _if_tsresol(options: bytes, endian: str) -> float:
             break
         if code == 9 and length == 1:
             raw = options[off + 4]
-            return 2.0 ** -(raw & 0x7F) if raw & 0x80 else 10.0 ** -raw
+            return 2.0 ** -(raw & 0x7F) if raw & 0x80 else 10.0**-raw
         off += 4 + ((length + 3) & ~3)
     return 1e-6
 
@@ -65,13 +65,13 @@ def _read_pcapng(data: bytes) -> Iterator[Packet]:
     interfaces: list[tuple[int, float]] = []
     off, number = 0, 0
     while off + 12 <= len(data):
-        if data[off:off + 4] == _PCAPNG_SHB:
-            endian = "<" if data[off + 8:off + 12] == b"\x4d\x3c\x2b\x1a" else ">"
+        if data[off : off + 4] == _PCAPNG_SHB:
+            endian = "<" if data[off + 8 : off + 12] == b"\x4d\x3c\x2b\x1a" else ">"
             interfaces = []
         btype, blen = struct.unpack_from(endian + "II", data, off)
         if blen < 12:
             raise ValueError(f"corrupt pcapng block at offset {off}")
-        body = data[off + 8:off + blen - 4]
+        body = data[off + 8 : off + blen - 4]
         if btype == 1:  # interface description
             linktype = struct.unpack_from(endian + "H", body)[0]
             interfaces.append((linktype, _if_tsresol(body[8:], endian)))
@@ -79,11 +79,11 @@ def _read_pcapng(data: bytes) -> Iterator[Packet]:
             iface, hi, lo, cap, orig = struct.unpack_from(endian + "IIIII", body)
             linktype, res = interfaces[iface]
             number += 1
-            yield Packet(number, ((hi << 32) | lo) * res, linktype, body[20:20 + cap], cap < orig)
+            yield Packet(number, ((hi << 32) | lo) * res, linktype, body[20 : 20 + cap], cap < orig)
         elif btype == 3:  # simple packet
             orig = struct.unpack_from(endian + "I", body)[0]
             linktype, _ = interfaces[0]
             number += 1
-            pkt = body[4:4 + orig]
+            pkt = body[4 : 4 + orig]
             yield Packet(number, 0.0, linktype, pkt, len(pkt) < orig)
         off += blen

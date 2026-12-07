@@ -12,12 +12,14 @@ with any dictionary findings in the request.
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import copy
 import json
 import time
-from dataclasses import dataclass, fields
-from datetime import datetime, timezone
+from dataclasses import dataclass, field, fields
+from datetime import UTC, datetime
 from pathlib import Path
+from typing import Any
 
 from ..codec import FLAG_ERROR, Message
 from ..dictionary import Dictionary
@@ -30,7 +32,7 @@ from ..messages import (
     avp,
     value,
 )
-from ..peer import Identity, Peer, serve
+from ..peer import Identity, Peer, connect, serve
 
 CMD_CREDIT_CONTROL = 272
 DEFAULT_TEMPLATES = Path(__file__).resolve().parents[3] / "configs" / "ocs_templates" / "voo.json"
@@ -48,6 +50,10 @@ class OcsConfig:
     templates: str = str(DEFAULT_TEMPLATES)  # CCA template per CC-Request-Type
     result_code: int = RESULT_SUCCESS  # fills $result_code
     event_timestamp_offset: int = 0  # seconds added to $now (the real OCS sends local time)
+    # also open connections to these peers ("host:port") and answer CCRs on them
+    connect: list[str] = field(default_factory=list)
+    connect_local_port: int = 0  # fixed source port for outgoing connections (0 = any)
+    reconnect_interval: float = 10.0  # seconds between attempts while a peer is down
 
 
 def load_ocs_config(path: str | Path | None, **overrides) -> OcsConfig:
@@ -74,22 +80,36 @@ def load_templates(path: str | Path) -> dict[int, list[dict]]:
 
 
 class Ocs:
-    def __init__(self, cfg: OcsConfig, dictionary: Dictionary, outdir: str | Path | None = None,
-                 echo=print) -> None:
+    def __init__(
+        self, cfg: OcsConfig, dictionary: Dictionary, outdir: str | Path | None = None, echo=print
+    ) -> None:
         self.cfg = cfg
         self.dictionary = dictionary
-        self.identity = Identity(cfg.origin_host, cfg.origin_realm, cfg.host_ip,
-                                 vendor_id=cfg.vendor_id, product_name=cfg.product_name)
+        self.identity = Identity(
+            cfg.origin_host,
+            cfg.origin_realm,
+            cfg.host_ip,
+            vendor_id=cfg.vendor_id,
+            product_name=cfg.product_name,
+        )
         self.templates = load_templates(cfg.templates)
         self.echo = echo
         self.peers: list[Peer] = []
-        self.server: asyncio.AbstractServer | None = None
-        self.stats = {"connections": 0, "requests": 0, "answered": 0, "with_findings": 0,
-                      "by_request_type": {}, "by_result_code": {}}
+        self.server: asyncio.Server | None = None
+        self._dialers: list[asyncio.Task] = []
+        self.stats: dict[str, Any] = {
+            "connections": 0,
+            "requests": 0,
+            "answered": 0,
+            "with_findings": 0,
+            "by_request_type": {},
+            "by_result_code": {},
+        }
         self._log = None
         if outdir:
             Path(outdir).mkdir(parents=True, exist_ok=True)
-            self._log = open(Path(outdir) / "messages.jsonl", "a", encoding="utf-8")
+            # lives as long as the server; closed in stop()
+            self._log = open(Path(outdir) / "messages.jsonl", "a", encoding="utf-8")  # noqa: SIM115
 
     # ---- answering -----------------------------------------------------
 
@@ -102,10 +122,16 @@ class Ocs:
         number = value(req, self.dictionary, "CC-Request-Number")
         template = self.templates.get(rtype)
         if template is None:
-            return peer.answer(req, RESULT_UNABLE_TO_COMPLY, [
-                avp("Auth-Application-Id", 4), avp("CC-Request-Type", rtype),
-                avp("CC-Request-Number", number)])
-        now = datetime.fromtimestamp(time.time() + self.cfg.event_timestamp_offset, timezone.utc)
+            return peer.answer(
+                req,
+                RESULT_UNABLE_TO_COMPLY,
+                [
+                    avp("Auth-Application-Id", 4),
+                    avp("CC-Request-Type", rtype),
+                    avp("CC-Request-Number", number),
+                ],
+            )
+        now = datetime.fromtimestamp(time.time() + self.cfg.event_timestamp_offset, UTC)
         fill = {
             "$session_id": value(req, self.dictionary, "Session-Id"),
             "$origin_host": self.identity.origin_host,
@@ -115,9 +141,14 @@ class Ocs:
             "$result_code": self.cfg.result_code,
             "$now": now.strftime("%Y-%m-%dT%H:%M:%SZ"),
         }
-        doc = {"header": {"flags": {}, "command_code": req.command_code,
-                          "application_id": req.application_id},
-               "avps": _substitute(copy.deepcopy(template), fill)}
+        doc = {
+            "header": {
+                "flags": {},
+                "command_code": req.command_code,
+                "application_id": req.application_id,
+            },
+            "avps": _substitute(copy.deepcopy(template), fill),
+        }
         ans = dict_to_message(doc, self.dictionary)
         ans.flags = answer_flags(req)
         ans.hop_by_hop, ans.end_to_end = req.hop_by_hop, req.end_to_end
@@ -139,16 +170,22 @@ class Ocs:
 
         findings = rx.get("findings", [])
         note = f"  findings: {', '.join(f['kind'] for f in findings)}" if findings else ""
-        self.echo(f"{time.strftime('%H:%M:%S')} {peer.remote_host}: "
-                  f"{rx['header']['command_name'] or req.command_code} "
-                  f"type={rtype} num={value(req, self.dictionary, 'CC-Request-Number')} "
-                  f"session={value(req, self.dictionary, 'Session-Id')} -> {code}{note}")
+        self.echo(
+            f"{time.strftime('%H:%M:%S')} {peer.remote_host}: "
+            f"{rx['header']['command_name'] or req.command_code} "
+            f"type={rtype} num={value(req, self.dictionary, 'CC-Request-Number')} "
+            f"session={value(req, self.dictionary, 'Session-Id')} -> {code}{note}"
+        )
         return ans
 
     def _record(self, direction: str, peer: Peer, msg: Message) -> dict:
         addr = peer.writer.get_extra_info("peername")
-        meta = {"direction": direction, "ts": time.time(), "peer": peer.remote_host,
-                "peer_address": f"{addr[0]}:{addr[1]}" if addr else None}
+        meta = {
+            "direction": direction,
+            "ts": time.time(),
+            "peer": peer.remote_host,
+            "peer_address": f"{addr[0]}:{addr[1]}" if addr else None,
+        }
         doc = message_to_dict(msg, self.dictionary, meta)
         if self._log:
             self._log.write(json.dumps(doc) + "\n")
@@ -157,11 +194,16 @@ class Ocs:
 
     # ---- lifecycle -----------------------------------------------------
 
-    def _on_connect(self, peer: Peer) -> None:
+    def _on_connect(self, peer: Peer, outgoing: bool = False) -> None:
         self.peers.append(peer)
         self.stats["connections"] += 1
         addr = peer.writer.get_extra_info("peername")
-        self.echo(f"{time.strftime('%H:%M:%S')} connection from {addr[0]}:{addr[1]}")
+        if outgoing:
+            self.echo(
+                f"{time.strftime('%H:%M:%S')} connected to {addr[0]}:{addr[1]} ({peer.remote_host})"
+            )
+        else:
+            self.echo(f"{time.strftime('%H:%M:%S')} connection from {addr[0]}:{addr[1]}")
 
         async def report_close() -> None:
             await peer.closed.wait()
@@ -171,11 +213,50 @@ class Ocs:
         asyncio.get_running_loop().create_task(report_close())
 
     async def start(self) -> tuple[str, int]:
-        self.server = await serve(self.cfg.listen_host, self.cfg.listen_port, self.dictionary,
-                                  self.identity, self.handle, on_connect=self._on_connect)
+        self.server = await serve(
+            self.cfg.listen_host,
+            self.cfg.listen_port,
+            self.dictionary,
+            self.identity,
+            self.handle,
+            on_connect=self._on_connect,
+        )
+        for target in self.cfg.connect:
+            self._dialers.append(asyncio.create_task(self._dial(target)))
         return self.server.sockets[0].getsockname()[:2]
 
+    async def _dial(self, target: str) -> None:
+        """Keep one outgoing connection to target up, reconnecting after failures."""
+        host, port = target.rsplit(":", 1)
+        last_error = None
+        while True:
+            try:
+                peer = await connect(
+                    host,
+                    int(port),
+                    self.dictionary,
+                    self.identity,
+                    self.handle,
+                    local_port=self.cfg.connect_local_port,
+                )
+            except Exception as exc:
+                error = f"{type(exc).__name__}: {exc}"
+                if error != last_error:  # don't repeat the same failure every interval
+                    self.echo(f"{time.strftime('%H:%M:%S')} connect to {target} failed: {error}")
+                last_error = error
+            else:
+                last_error = None
+                self._on_connect(peer, outgoing=True)
+                await peer.closed.wait()
+            await asyncio.sleep(self.cfg.reconnect_interval)
+
     async def stop(self) -> None:
+        for task in self._dialers:
+            task.cancel()
+        for task in self._dialers:
+            with contextlib.suppress(asyncio.CancelledError):
+                await task
+        self._dialers.clear()
         for p in list(self.peers):
             await p.close()
         if self.server:

@@ -7,23 +7,30 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 `diamemu` tests an external Diameter **mediation application** by emulating both of its neighbours, in three stages:
 1. **decode**: Diameter in pcap → JSON, with every AVP checked against the Wireshark dictionary (done).
 2. **replay**: the operator side, a client that sends the decoded operator CCRs to the mediation app (done).
-3. **OCS emulator**: a server that receives CCRs from the mediation app, validates them and answers (not built yet; reuse `peer.serve`).
+3. **ocs**: the OCS side, which receives CCRs from the mediation app, checks them against the dictionary and answers with CCAs built from real OCS answers in the traces (done).
 
 The scope is Gy/Ro credit control (application 4, CCR/CCA 272) on a generic engine driven by the dictionary. The code uses only the standard library; pytest and PyYAML are optional.
 
 ## Commands
 
-```bash
-.venv/bin/python -m pytest                          # full suite
-.venv/bin/python -m pytest tests/test_replay.py -k msisdn   # single test
-.venv/bin/python -m pytest -m "not tshark"          # skip tshark comparison (slow)
+The project is managed with uv; dev tools (pytest, ruff, ty, PyYAML) are in the `dev` dependency group.
 
-# CLI (no install needed with PYTHONPATH)
-PYTHONPATH=src .venv/bin/python -m diamemu.cli decode "pcap samples/X.pcap" -o out [--port 3869 --port 3875]
-PYTHONPATH=src .venv/bin/python -m diamemu.cli replay -c configs/mediation_lab.json --dry-run
-PYTHONPATH=src .venv/bin/python -m diamemu.cli replay -c configs/mediation_lab.json --limit-requests 1 --asap --msisdn OLD=NEW -o results/run
-PYTHONPATH=src .venv/bin/python -m diamemu.cli probe -c configs/mediation_lab.json   # CER/DWR/DPR only, no traffic
+```bash
+uv sync                                    # create/update .venv with dev tools
+uv run ruff check --fix && uv run ruff format   # lint + format (config in pyproject.toml)
+uv run ty check                            # type check src/ and tests/
+uv run pytest                              # full suite
+uv run pytest tests/test_replay.py -k msisdn    # single test
+uv run pytest -m "not tshark"              # skip tshark comparison (slow)
+
+uv run diamemu decode "pcap samples/X.pcap" -o out [--port 3869 --port 3875]
+uv run diamemu replay -c configs/mediation_lab.json --dry-run
+uv run diamemu replay -c configs/mediation_lab.json --limit-requests 1 --asap --msisdn OLD=NEW -o results/run
+uv run diamemu probe -c configs/mediation_lab.json   # CER/DWR/DPR only, no traffic
+uv run diamemu ocs -c configs/ocs_lab.json -o results/ocs_lab   # OCS emulator: listens on :3868 and connects out to 16.0.0.30:3878
 ```
+
+ruff, ty and pytest should all pass before a commit. ty is strict about `None`: use `Dictionary.require(name)` (raises if unknown) rather than `avp_by_name(name)` when the AVP must exist, and `el.attrib["x"]` for required XML attributes.
 
 Tests that need `pcap samples/*.pcap` (not tracked in git) or `tshark` skip themselves when those are missing. `test_samples.py` pins exact message, duplicate and pair counts per capture. If reassembly changes those counts, check the result against tshark before you update them.
 
@@ -55,11 +62,21 @@ Everything works from one dictionary and one codec: the same code decodes pcaps,
   - `replay` runs the sessions concurrently and sends each session's requests in order. After a failure, the rest of that session is skipped.
   - Each run writes `results.jsonl`, `answers.jsonl` and `summary.json`.
   - `load_config` rejects unknown config keys.
+- `server/ocs.py`, the stage 3 OCS emulator:
+  - Each CCA comes from a template in `configs/ocs_templates/voo.json`, one per CC-Request-Type. The templates were taken from real OCS answers (the first VOICE_VOO_2 answers with 2001), and re-encoding them reproduces about 99.7% of the captured answers byte for byte.
+  - The templates use placeholders: `$session_id`, `$origin_host`, `$origin_realm`, `$cc_request_type`, `$cc_request_number`, `$result_code` and `$now`.
+  - A request type with no template gets 5012. Commands other than CCR get 3001 with the E bit set.
+  - It listens on `listen_port`, and it also dials every `connect` target (`host:port`), reconnecting every `reconnect_interval`. CCRs are answered the same way on both kinds of connection.
+  - Every rx and tx message is written to `<out>/messages.jsonl` in the stage 1 format, with the dictionary findings for each request.
 
 ## Domain rules that are easy to get wrong
 
 - **Destination-Host:** the operator side is a cluster. The first request of a session is routed by realm only (no Destination-Host). Every later request uses the Origin-Host of the node that answered (`destination_host: "learn"`). The capture confirms this.
 - **Operator leg:** requests from `*.rhino.osg`, realm `osg.orange.be`, to realm `ipbb.prod.be`. Work only on the `20251201_trace_VOICE_VOO*` captures; ignore ConnectXData.
+- **Real OCS CCA layout**, which the templates follow:
+  - INITIAL and UPDATE answers carry MSCC (with GSU CC-Time 1 on INITIAL and 300 on UPDATE), Credit-Control-Failure-Handling, Validity-Time and Prefered-Language (vendor 3902, M flag clear).
+  - TERMINATE answers have no MSCC and use a fixed Event-Timestamp of `1999-11-30T08:00:00Z`.
+  - The real OCS sends local time in Event-Timestamp, so the lab config sets `event_timestamp_offset: 3600`.
 - **`dictionaries/wireshark/dictionary.xml` and `dictionary.dtd`** are the user's own files and contain custom operator AVPs. Never overwrite them. The other XML files are vendored from upstream Wireshark.
 - **tshark as the test oracle** (`tests/tshark_pdml.py`):
   - TCP analysis and desegmentation must be disabled.
@@ -69,7 +86,17 @@ Everything works from one dictionary and one codec: the same code decodes pcaps,
 
 ## Lab
 
-- **Mediation app:** `16.0.0.30:3875`. From WSL the local source address is 16.0.0.1 on `eth4`. The app accepts `*.rhino.osg` peers from source port 3869 only. See `configs/mediation_lab.json`.
-- **Expected results while no OCS emulator is running:** 3002 `DIAMETER_UNABLE_TO_DELIVER`. MSISDN 32471679969 hits a filtering rule (5030), so map it to 32466013468.
+- **Addresses:** WSL is 16.0.0.40 (on `eth6`) and the mediation app is 16.0.0.30.
+- **Operator leg** (`configs/mediation_lab.json`): replay sends to `16.0.0.30:3875`. The app accepts `*.rhino.osg` peers from source port 3869 only.
+- **OCS leg** (`configs/ocs_lab.json`): the emulator presents itself as `dtr1.comverse.com`, realm `comverse.com`. It connects out to the app at `16.0.0.30:3878`, and the app's CER and CEA come from `VOICE-OBE.drfbor1.ipbb.prod.be`.
+  - The app routes CCRs over a set of comverse.com peers (dtr1, dtr2, drdtr10, drdtr20). A peer is used only once its `getDestinations()` state is OPEN.
+  - Listening on 3868 alone wasn't enough: the app attached that inbound connection to a different peer entry.
+- **MSISDN:** use 32492003005, because other numbers hit a filtering rule (5030). For example, `--msisdn 32471679969=32492003005`.
+- **Expected results:** 2001 end to end. Without a connected OCS peer the result is 3002 `DIAMETER_UNABLE_TO_DELIVER`.
+- **Sessions:** only 107 of the 946 replayable sessions end with a TERMINATE in the capture. To close a test session, write one of those to a file and replay it with `--input`. `results/session_iut.jsonl` (INITIAL, UPDATE, TERMINATE) is such a file, kept locally only because `results/` is git-ignored.
+- **Known dictionary findings in CCRs from the app:**
+  - `3GPP-Reporting-Reason` appears inside MSCC, where the dictionary doesn't list it;
+  - `CS-Information/Call-Type` is sometimes 0, which isn't a defined value.
+  These are warnings only.
 - **Traffic is outward-facing:** run `probe` or `--dry-run` first, and send real traffic only when the user asks for it.
 - **Outputs:** `out/` holds decoded captures (git-ignored) and `results/` holds replay runs.

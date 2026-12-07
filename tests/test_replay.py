@@ -4,20 +4,20 @@ import shutil
 import subprocess
 from collections import defaultdict
 from pathlib import Path
+from typing import Any
 
 import pytest
-
-from diamemu.client import ReplayConfig, replay, select_sessions
-from diamemu.decode import decode_pcap
-from diamemu.dictionary import Dictionary
-from diamemu.messages import avp, build, value
-from diamemu.peer import CapabilitiesError, Identity, connect
-from diamemu.dictionary import default_dictionary_path
 from fake_ocs import FakeOcs, write_pcap
 from tshark_pdml import tshark_env
 
+from diamemu.client import ReplayConfig, replay, select_sessions
+from diamemu.decode import decode_pcap
+from diamemu.dictionary import Dictionary, default_dictionary_path
+from diamemu.messages import avp, build, value
+from diamemu.peer import CapabilitiesError, Identity, connect
+
 VOO = Path(__file__).resolve().parents[1] / "pcap samples" / "20251201_trace_VOICE_VOO.pcap"
-OPERATOR = {"origin_hosts": ["*.rhino.osg"], "destination_realm": "ipbb.prod.be"}
+OPERATOR: dict[str, Any] = {"origin_hosts": ["*.rhino.osg"], "destination_realm": "ipbb.prod.be"}
 
 
 @pytest.fixture(scope="module")
@@ -50,8 +50,16 @@ async def with_ocs(dictionary, body, **ocs_args):
 # ---- synthetic sessions -------------------------------------------------
 
 
-def ccr(session, req_type, number, ts, host="a.rhino.osg", hbh=None, realm="ipbb.prod.be",
-        dest_host=None):
+def ccr(
+    session,
+    req_type,
+    number,
+    ts,
+    host="a.rhino.osg",
+    hbh=None,
+    realm="ipbb.prod.be",
+    dest_host=None,
+):
     def leaf(name, v):
         return {"name": name, "value": v}
 
@@ -59,7 +67,8 @@ def ccr(session, req_type, number, ts, host="a.rhino.osg", hbh=None, realm="ipbb
         "meta": {"seq": int(ts * 100) + number, "ts": ts},
         "header": {
             "flags": {"request": True, "proxiable": True, "retransmitted": True},
-            "command_code": 272, "application_id": 4,
+            "command_code": 272,
+            "application_id": 4,
             "hop_by_hop": hbh if hbh is not None else int(ts * 100) + number,
             "end_to_end": number,
         },
@@ -106,8 +115,13 @@ def test_capabilities_exchange(dictionary):
     async def body(ocs, port):
         peer = await connect("127.0.0.1", port, dictionary, Identity("me.rhino.osg", "osg"))
         assert peer.remote_host == "ocs.test"
-        dwr = build(dictionary, "Device-Watchdog", 0, [
-            avp("Origin-Host", "me.rhino.osg"), avp("Origin-Realm", "osg")], request=True)
+        dwr = build(
+            dictionary,
+            "Device-Watchdog",
+            0,
+            [avp("Origin-Host", "me.rhino.osg"), avp("Origin-Realm", "osg")],
+            request=True,
+        )
         dwa = await peer.request(dwr, 2)
         assert value(dwa, dictionary, "Result-Code") == 2001
         await peer.close()
@@ -128,8 +142,13 @@ def test_capabilities_exchange_without_common_application_fails(dictionary):
 
 
 def test_session_ids_are_rewritten_consistently(dictionary, tmp_path):
-    docs = [ccr("s1", 1, 0, 0.0), ccr("s2", 1, 0, 0.1), ccr("s1", 2, 1, 0.2),
-            ccr("s1", 3, 2, 0.3), ccr("s2", 3, 1, 0.4)]
+    docs = [
+        ccr("s1", 1, 0, 0.0),
+        ccr("s2", 1, 0, 0.1),
+        ccr("s1", 2, 1, 0.2),
+        ccr("s1", 3, 2, 0.3),
+        ccr("s2", 3, 1, 0.4),
+    ]
     path = write_docs(tmp_path / "m.jsonl", docs)
 
     async def body(ocs, port):
@@ -158,7 +177,9 @@ def test_original_pacing_is_scaled_by_speed(dictionary, tmp_path):
         return await replay(select_sessions(cfg)[0], cfg, dictionary, tmp_path / "out")
 
     run(with_ocs(dictionary, body))
-    rows = [json.loads(line) for line in open(tmp_path / "out" / "results.jsonl")]
+    rows = [
+        json.loads(line) for line in (tmp_path / "out" / "results.jsonl").read_text().splitlines()
+    ]
     sent = sorted(r["sent_at"] for r in rows)
     assert sent[0] == pytest.approx(0.0, abs=0.05)
     assert sent[1] == pytest.approx(0.2, abs=0.05)
@@ -206,11 +227,17 @@ def test_replay_voice_voo_operator_leg(dictionary, voo_messages, tmp_path):
     numbers = defaultdict(list)
     for _, msg in ocs.received:
         numbers[value(msg, dictionary, "Session-Id")].append(
-            value(msg, dictionary, "CC-Request-Number"))
+            value(msg, dictionary, "CC-Request-Number")
+        )
     assert len(numbers) == len(sessions)
+
     def request_numbers(session):
-        return [a["value"] for d in session.requests for a in d["avps"]
-                if a.get("name") == "CC-Request-Number"]
+        return [
+            a["value"]
+            for d in session.requests
+            for a in d["avps"]
+            if a.get("name") == "CC-Request-Number"
+        ]
 
     assert sorted(numbers.values()) == sorted(request_numbers(s) for s in sessions)
 
@@ -228,16 +255,30 @@ def test_sent_messages_are_valid_for_tshark(dictionary, voo_messages, tmp_path):
     write_pcap(pcap, sent)
     with tshark_env(default_dictionary_path().parent) as env:
         out = subprocess.run(
-            ["tshark", "-r", str(pcap), "-o", "tcp.analyze_sequence_numbers:FALSE",
-             "-T", "fields", "-e", "diameter.cmd.code", "-e", "_ws.expert.message",
-             "-e", "_ws.malformed"],
-            capture_output=True, text=True, check=True, env=env,
+            [
+                "tshark",
+                "-r",
+                str(pcap),
+                "-o",
+                "tcp.analyze_sequence_numbers:FALSE",
+                "-T",
+                "fields",
+                "-e",
+                "diameter.cmd.code",
+                "-e",
+                "_ws.expert.message",
+                "-e",
+                "_ws.malformed",
+            ],
+            capture_output=True,
+            text=True,
+            check=True,
+            env=env,
         ).stdout.splitlines()
     assert len(out) == len(sent) == summary["requests"]
     assert all(line.split("\t")[0] == "272" for line in out)
     problems = [line for line in out if any(line.split("\t")[1:])]
     assert problems == []
-
 
 
 def free_port():
@@ -253,8 +294,9 @@ def test_fixed_source_port_survives_quick_reconnect(dictionary):
 
     async def body(ocs, port):
         for _ in range(2):  # the second connect reuses the port straight away
-            peer = await connect("127.0.0.1", port, dictionary,
-                                 Identity("me.rhino.osg", "osg"), local_port=local)
+            peer = await connect(
+                "127.0.0.1", port, dictionary, Identity("me.rhino.osg", "osg"), local_port=local
+            )
             await peer.close()
         return [p.writer.get_extra_info("peername")[1] for p in ocs.peers]
 
@@ -271,13 +313,17 @@ def test_cer_host_ip_is_the_connection_address(dictionary):
         def on_connect(peer):
             answer_cer = peer._answer_cer
             peer._answer_cer = lambda cer: (
-                seen.append(value(cer, dictionary, "Host-IP-Address")), answer_cer(cer))[1]
+                seen.append(value(cer, dictionary, "Host-IP-Address")),
+                answer_cer(cer),
+            )[1]
             ocs.peers.append(peer)
 
-        ocs.server = await serve("127.0.0.1", 0, dictionary, ocs.identity, ocs.handle,
-                                 on_connect=on_connect)
-        peer = await connect("127.0.0.1", ocs.server.sockets[0].getsockname()[1],
-                             dictionary, Identity("me", "osg"))
+        ocs.server = await serve(
+            "127.0.0.1", 0, dictionary, ocs.identity, ocs.handle, on_connect=on_connect
+        )
+        peer = await connect(
+            "127.0.0.1", ocs.server.sockets[0].getsockname()[1], dictionary, Identity("me", "osg")
+        )
         await peer.close()
         await ocs.stop()
 
@@ -296,8 +342,11 @@ def test_fixed_source_port_refuses_several_identities(dictionary, tmp_path):
 def test_destination_host_is_learned_from_the_answering_node(dictionary, tmp_path):
     # As captured: the INITIAL is realm-routed; later requests name the node that
     # answered, here a node of the original cluster that the lab doesn't have.
-    docs = [ccr("s1", 1, 0, 0.0), ccr("s1", 2, 1, 0.1, dest_host="VOICE.drftit1.ipbb.prod.be"),
-            ccr("s1", 3, 2, 0.2, dest_host="VOICE.drftit1.ipbb.prod.be")]
+    docs = [
+        ccr("s1", 1, 0, 0.0),
+        ccr("s1", 2, 1, 0.1, dest_host="VOICE.drftit1.ipbb.prod.be"),
+        ccr("s1", 3, 2, 0.2, dest_host="VOICE.drftit1.ipbb.prod.be"),
+    ]
     path = write_docs(tmp_path / "m.jsonl", docs)
 
     async def body(ocs, port):
@@ -307,13 +356,16 @@ def test_destination_host_is_learned_from_the_answering_node(dictionary, tmp_pat
 
     ocs_identity = Identity("VOICE-OBE.drfbor1.ipbb.prod.be", "ipbb.prod.be")
     assert run(with_ocs(dictionary, body, identity=ocs_identity)) == [
-        None, "VOICE-OBE.drfbor1.ipbb.prod.be", "VOICE-OBE.drfbor1.ipbb.prod.be"]
+        None,
+        "VOICE-OBE.drfbor1.ipbb.prod.be",
+        "VOICE-OBE.drfbor1.ipbb.prod.be",
+    ]
 
 
 def test_limit_requests_cuts_sessions_short(tmp_path):
     docs = [ccr("s1", 1, 0, 0.0), ccr("s1", 2, 1, 0.2), ccr("s2", 1, 0, 0.1)]
     cfg = config([write_docs(tmp_path / "m.jsonl", docs)], 0, limit_requests=1)
-    sessions, stats = select_sessions(cfg)
+    sessions, _stats = select_sessions(cfg)
     assert [(s.original_id, len(s.requests)) for s in sessions] == [("s1", 1)]
 
 
@@ -322,9 +374,13 @@ def test_msisdn_map_rewrites_text_avps_only():
 
     doc = ccr("s1", 1, 0, 0.0)
     doc["avps"] += [
-        {"name": "Subscription-Id", "children": [
-            {"name": "Subscription-Id-Type", "type": "Enumerated", "value": 0},
-            {"name": "Subscription-Id-Data", "type": "UTF8String", "value": "32471679969"}]},
+        {
+            "name": "Subscription-Id",
+            "children": [
+                {"name": "Subscription-Id-Type", "type": "Enumerated", "value": 0},
+                {"name": "Subscription-Id-Data", "type": "UTF8String", "value": "32471679969"},
+            ],
+        },
         {"name": "Calling-Party-Address", "type": "UTF8String", "value": "tel:+32471679969"},
         {"name": "Called-Party-Address", "type": "UTF8String", "value": "tel:+32C4700478446579"},
         {"name": "User-Equipment-Info-Value", "type": "OctetString", "value": "3247167996900"},

@@ -81,7 +81,7 @@ class Dictionary:
     # ---- loading -------------------------------------------------------
 
     @classmethod
-    def load(cls, path: str | os.PathLike | None = None) -> "Dictionary":
+    def load(cls, path: str | os.PathLike | None = None) -> Dictionary:
         path = Path(path) if path else default_dictionary_path()
         d = cls()
         d._parse(ET.fromstring(d._expand(path)))
@@ -115,46 +115,44 @@ class Dictionary:
 
     def _parse(self, root: ET.Element) -> None:
         for v in root.iter("vendor"):
-            code = int(v.get("code"))
-            self.vendors[v.get("vendor-id")] = code
-            self.vendor_names[code] = v.get("name") or v.get("vendor-id")
+            code = int(v.attrib["code"])
+            self.vendors[v.attrib["vendor-id"]] = code
+            self.vendor_names[code] = v.get("name") or v.attrib["vendor-id"]
         for t in root.iter("typedefn"):
-            self._typedefs.setdefault(t.get("type-name"), t.get("type-parent"))
+            self._typedefs.setdefault(t.attrib["type-name"], t.get("type-parent"))
         for container in root:
             if container.tag == "base":
                 app_id = 0
             elif container.tag == "application":
-                app_id = int(container.get("id"))
+                app_id = int(container.attrib["id"])
                 self.applications[app_id] = container.get("name") or str(app_id)
             elif container.tag == "vendor":
                 app_id = 0
             else:
                 continue
             for c in container.iter("command"):
-                code = int(c.get("code"))
-                self.commands.setdefault((app_id, code), c.get("name"))
-                self._commands_any_app.setdefault(code, c.get("name"))
+                code, name = int(c.attrib["code"]), c.attrib["name"]
+                self.commands.setdefault((app_id, code), name)
+                self._commands_any_app.setdefault(code, name)
             for a in container.iter("avp"):
                 self._add_avp(a, app_id)
 
     def _add_avp(self, el: ET.Element, app_id: int) -> None:
-        name = el.get("name")
+        name = el.attrib["name"]
         vendor = self.vendors.get(el.get("vendor-id", "None"), 0)
         grouped = el.find("grouped")
         if grouped is not None:
             type_name, kind = "Grouped", "grouped"
-            children = [g.get("name") for g in grouped.findall("gavp")]
+            children = [g.attrib["name"] for g in grouped.findall("gavp")]
         else:
             t = el.find("type")
-            type_name = t.get("type-name") if t is not None else "OctetString"
+            type_name = t.attrib["type-name"] if t is not None else "OctetString"
             kind = self.resolve_kind(type_name)
             children = []
-        enums = {}
-        for e in el.findall("enum"):
-            enums[int(e.get("code"), 0)] = e.get("name")
+        enums = {int(e.attrib["code"], 0): e.attrib["name"] for e in el.findall("enum")}
         d = AvpDef(
             name=name,
-            code=int(el.get("code")),
+            code=int(el.attrib["code"]),
             vendor_id=vendor,
             type_name=type_name,
             kind=kind,
@@ -174,11 +172,12 @@ class Dictionary:
 
     def resolve_kind(self, type_name: str) -> str:
         seen = set()
-        while type_name and type_name not in seen:
-            if type_name in _KIND_BY_TYPE:
-                return _KIND_BY_TYPE[type_name]
-            seen.add(type_name)
-            type_name = self._typedefs.get(type_name)
+        current: str | None = type_name
+        while current and current not in seen:
+            if current in _KIND_BY_TYPE:
+                return _KIND_BY_TYPE[current]
+            seen.add(current)
+            current = self._typedefs.get(current)
         return "octets"
 
     # ---- lookup --------------------------------------------------------
@@ -188,6 +187,13 @@ class Dictionary:
 
     def avp_by_name(self, name: str) -> AvpDef | None:
         return self.avps_by_name.get(name)
+
+    def require(self, name: str) -> AvpDef:
+        """The definition of an AVP the code relies on; KeyError if the dictionary lacks it."""
+        defn = self.avps_by_name.get(name)
+        if defn is None:
+            raise KeyError(f"AVP {name!r} is not in the dictionary")
+        return defn
 
     def is_grouped(self, code: int, vendor_id: int = 0) -> bool:
         d = self.avp(code, vendor_id)

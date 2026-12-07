@@ -43,7 +43,7 @@ def build(
 
 
 def find(msg: Message | list[Avp], dictionary: Dictionary, name: str) -> Avp | None:
-    defn = dictionary.avp_by_name(name)
+    defn = dictionary.require(name)
     avps = msg.avps if isinstance(msg, Message) else msg
     for a in avps:
         if a.code == defn.code and (a.vendor_id or 0) == defn.vendor_id:

@@ -61,15 +61,12 @@ def _strip_link(pkt: Packet) -> tuple[bytes, int] | None:
     else:
         return None
     while ethertype in _VLAN_ETHERTYPES:
-        ethertype = int.from_bytes(data[off + 2:off + 4], "big")
+        ethertype = int.from_bytes(data[off + 2 : off + 4], "big")
         off += 4
     ip = data[off:]
     if not ip:
         return None
-    if ethertype is None:
-        version = ip[0] >> 4
-    else:
-        version = {0x0800: 4, 0x86DD: 6}.get(ethertype)
+    version = ip[0] >> 4 if ethertype is None else {2048: 4, 34525: 6}.get(ethertype)
     return (ip, version) if version in (4, 6) else None
 
 
@@ -89,9 +86,9 @@ def _strip_ipv6(ip: bytes) -> tuple[str, str, int, bytes]:
     proto = ip[6]
     src = str(ipaddress.IPv6Address(ip[8:24]))
     dst = str(ipaddress.IPv6Address(ip[24:40]))
-    body = ip[40:40 + plen]
+    body = ip[40 : 40 + plen]
     while proto in _IPV6_EXT_HEADERS:
-        proto, body = body[0], body[(body[1] + 1) * 8:]
+        proto, body = body[0], body[(body[1] + 1) * 8 :]
     if proto == _IPV6_FRAGMENT:
         raise IpFragment
     return src, dst, proto, body
@@ -107,7 +104,7 @@ def _parse_sctp(seg: Segment, body: bytes) -> None:
         if ctype == 0 and length >= 16:  # DATA
             tsn, stream, ssn, ppid = struct.unpack_from(">IHHI", body, off + 4)
             seg.chunks.append(
-                SctpData(tsn, flags, stream, ssn, ppid, bytes(body[off + 16:off + length]))
+                SctpData(tsn, flags, stream, ssn, ppid, bytes(body[off + 16 : off + length]))
             )
         off += (length + 3) & ~3
 
@@ -128,7 +125,7 @@ def parse_packet(pkt: Packet) -> Segment | None:
     seg = Segment(proto, src, dst, sport, dport)
     if proto == PROTO_TCP:
         seg.seq = int.from_bytes(body[4:8], "big")
-        seg.payload = bytes(body[(body[12] >> 4) * 4:])
+        seg.payload = bytes(body[(body[12] >> 4) * 4 :])
     else:
         _parse_sctp(seg, body)
     return seg

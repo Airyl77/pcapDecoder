@@ -2,9 +2,9 @@
 
 from __future__ import annotations
 
+from collections.abc import Collection, Iterator
 from dataclasses import asdict, dataclass
 from pathlib import Path
-from typing import Collection, Iterator
 
 from .net import PROTO_TCP, IpFragment, Segment, parse_packet
 from .reader import read_packets
@@ -76,7 +76,7 @@ def _sctp_messages(flow: _SctpFlow, seg: Segment, stats: ExtractStats) -> Iterat
             data = bytearray(chunk.payload)
         else:
             last, data = flow.partial.get(chunk.stream, (None, None))
-            if data is None or (last + 1) % (1 << 32) != chunk.tsn:
+            if data is None or last is None or (last + 1) % (1 << 32) != chunk.tsn:
                 stats.sctp_incomplete += 1
                 flow.partial.pop(chunk.stream, None)
                 continue
@@ -127,15 +127,27 @@ def extract_messages(
                 stream = tcp[key] = TcpStream(seg.sport in ports or seg.dport in ports)
             for raw in stream.add(seg.seq, seg.payload):
                 yield RawMessage(
-                    pkt.number, pkt.ts, "tcp", src, dst, f"tcp {src}->{dst}",
-                    _connection(src, dst, "tcp"), raw,
+                    pkt.number,
+                    pkt.ts,
+                    "tcp",
+                    src,
+                    dst,
+                    f"tcp {src}->{dst}",
+                    _connection(src, dst, "tcp"),
+                    raw,
                 )
         else:
             flow = sctp.setdefault((seg.sport, seg.dport, seg.vtag), _SctpFlow())
             for raw in _sctp_messages(flow, seg, stats):
                 yield RawMessage(
-                    pkt.number, pkt.ts, "sctp", src, dst, f"sctp {src}->{dst}",
-                    _connection(src, dst, "sctp"), raw,
+                    pkt.number,
+                    pkt.ts,
+                    "sctp",
+                    src,
+                    dst,
+                    f"sctp {src}->{dst}",
+                    _connection(src, dst, "sctp"),
+                    raw,
                 )
 
     for stream in tcp.values():

@@ -23,3 +23,35 @@ where = ["src"]
 testpaths = ["tests"]
 pythonpath = ["src"]
 markers = ["tshark: compares decoding against tshark (skipped if tshark is not installed)"]
+
+[dependency-groups]
+dev = [
+    "pytest>=9.2.0",
+    "pyyaml>=6.0.4",
+    "ruff>=0.17.6",
+    "ty>=1.2.0",
+]
+
+[tool.ruff]
+line-length = 100
+target-version = "py311"
+extend-exclude = ["pcap samples", "out", "results", "dictionaries"]
+
+[tool.ruff.lint]
+select = [
+    "E", "W",   # pycodestyle
+    "F",        # pyflakes
+    "I",        # isort
+    "B",        # bugbear
+    "UP",       # pyupgrade
+    "SIM",      # simplify
+    "RUF",      # ruff-specific
+    "ASYNC",    # asyncio pitfalls
+]
+ignore = [
+    "ASYNC109",  # explicit timeout parameters are part of the peer API
+]
+
+[tool.ty.environment]
+python-version = "3.11"
+extra-paths = ["tests"]  # tests import their helpers (fake_ocs, tshark_pdml) directly

@@ -34,7 +34,7 @@ class TsharkAvp:
     showname: str = ""
     show: str | None = None
     value: str | None = None
-    children: list["TsharkAvp"] = field(default_factory=list)
+    children: list[TsharkAvp] = field(default_factory=list)
 
 
 @dataclass
@@ -58,15 +58,15 @@ def _parse_avp(el: ET.Element) -> TsharkAvp:
     for child in el:
         name = child.get("name", "")
         if name == "diameter.avp.code":
-            avp.code = int(child.get("show"))
+            avp.code = int(child.attrib["show"])
             # "AVP Code: 263 Session-Id"
-            avp.name = child.get("showname").split(": ", 1)[1].split(" ", 1)[1]
+            avp.name = child.attrib["showname"].split(": ", 1)[1].split(" ", 1)[1]
         elif name == "diameter.avp.flags":
-            avp.flags = int(child.get("show"), 16)
+            avp.flags = int(child.attrib["show"], 16)
         elif name == "diameter.avp.len":
-            avp.length = int(child.get("show"))
+            avp.length = int(child.attrib["show"])
         elif name == "diameter.avp.vendorId":
-            avp.vendor_id = int(child.get("show"))
+            avp.vendor_id = int(child.attrib["show"])
         elif name == "diameter.avp":
             avp.children.append(_parse_avp(child))
         elif leaf is None and name.startswith("diameter.") and name != "diameter.avp.pad":
@@ -78,13 +78,13 @@ def _parse_avp(el: ET.Element) -> TsharkAvp:
 
 
 def _fields(proto: ET.Element) -> dict[str, ET.Element]:
-    return {f.get("name"): f for f in proto.iter("field")}
+    return {f.attrib["name"]: f for f in proto.iter("field")}
 
 
 def _parse_message(proto: ET.Element, frame: int, src: str, dst: str) -> TsharkMessage:
     msg = TsharkMessage(frame, src, dst)
     for f in proto:
-        name, show = f.get("name"), f.get("show")
+        name, show = f.get("name"), f.get("show", "")
         if name == "diameter.version":
             msg.version = int(show, 16)
         elif name == "diameter.length":
@@ -106,12 +106,12 @@ def _parse_message(proto: ET.Element, frame: int, src: str, dst: str) -> TsharkM
 
 def _parse_packet(packet: ET.Element) -> list[TsharkMessage]:
     protos = {p.get("name"): p for p in packet.findall("proto")}
-    frame = int(_fields(protos["geninfo"])["num"].get("show"))
-    ip = _fields(protos.get("ip", protos.get("ipv6")))
+    frame = int(_fields(protos["geninfo"])["num"].attrib["show"])
+    ip = _fields(protos["ip"] if "ip" in protos else protos["ipv6"])
     prefix = "ip" if "ip" in protos else "ipv6"
     transport = "tcp" if "tcp" in protos else "sctp"
     l4 = {
-        n: protos[transport].find(f"field[@name='{transport}.{n}']").get("show")
+        n: _fields(protos[transport])[f"{transport}.{n}"].get("show")
         for n in ("srcport", "dstport")
     }
     src = f"{ip[prefix + '.src'].get('show')}:{l4['srcport']}"
@@ -150,6 +150,7 @@ def _run(pcap: Path, ports: tuple[int, ...], env: dict) -> list[TsharkMessage]:
         cmd += ["-d", f"tcp.port=={port},diameter", "-d", f"sctp.port=={port},diameter"]
     out: list[TsharkMessage] = []
     with subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, env=env) as proc:
+        assert proc.stdout is not None
         for _, el in ET.iterparse(proc.stdout):
             if el.tag == "packet":
                 out += _parse_packet(el)
